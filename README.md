@@ -1,8 +1,35 @@
 # Chat DevKit Rust
 
 A standalone native Rust MCP development toolkit: files, search, Git, processes,
-build/test and validated release workflows. Optional browser and desktop skills
-reuse the same 26 MCP tools, without extra MCP servers.
+and build/test operations. Optional browser and desktop skills
+reuse the same 19 MCP tools, without extra MCP servers.
+
+## Key features
+
+- Native Rust MCP server with bounded file reads, parallel search and process output.
+- Scoped filesystem access, allowlisted executables and opt-in PowerShell.
+- Run project-specific build and test commands through managed processes.
+- Optional browser and Windows desktop workflows using the same MCP connection.
+
+## Available MCP tools (19)
+
+| Category | Tools | What you can do | Count |
+| --- | --- | --- | ---: |
+| Server & diagnostics | `server_info`, `throughput_info` | Inspect server identity, permissions, resource limits and runtime metrics. | 2 |
+| Filesystem | `list_directory`, `read_file`, `read_files`, `write_file`, `apply_patch` | List, read and edit files with bounded reads, atomic writes and optional hash checks. | 5 |
+| Search | `find_files`, `search_text` | Find files by glob and search workspace text with regex/glob filters. | 2 |
+| Git | `git_status`, `git_diff`, `git_branch`, `git_snapshot` | Inspect branch, HEAD, status and diffs without changing repository history. | 4 |
+| Process & shell | `run_process`, `run_powershell`, `process_status`, `process_output`, `process_wait`, `kill_process` | Launch commands and manage DevKit-owned tasks with bounded output. | 6 |
+| **Total** | | | **19** |
+
+`run_powershell` requires explicit PowerShell opt-in (or the separately opted-in
+bypass mode); it is disabled by default. Use `run_process` with your installed
+toolchains for build and test commands. Browser and desktop automation use
+these existing tools through optional skills, not additional MCP tools.
+
+The MCP client can discover the current tool schemas through `tools/list`.
+See [the server implementation](src/server.rs) and
+[configuration and command examples](docs/reference.md) for details.
 
 ## Quick start (Windows)
 
@@ -121,8 +148,8 @@ Logs: `.runtime/logs/`.
 
 ## Development and reference
 
-- [Configuration, performance and advanced workflows](docs/reference.md)
-- [Architecture and tool catalog](docs/high-level-design.md)
+- [Configuration, performance and advanced usage](docs/reference.md)
+- [Architecture and safety contracts](docs/high-level-design.md)
 - [Optional skill packages](plugins/README.md)
 
 ```powershell
@@ -136,7 +163,7 @@ cargo build --release --locked
 
 Setup/lifecycle smoke tests require a built release and isolated local ports.
 Stop this repository's managed instance before running them.
-See the reference for additional MCP, .NET and workflow smoke tests.
+See the reference for the additional MCP smoke test.
 Windows x64 is the primary tested platform; other platforms have not been
 validated for this distribution.
 

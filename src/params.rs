@@ -24,9 +24,6 @@ fn wait_seconds() -> f64 {
 fn line_one() -> usize {
     1
 }
-fn debug() -> String {
-    "Debug".into()
-}
 
 #[derive(Deserialize, JsonSchema)]
 pub struct PathArgs {
@@ -146,69 +143,4 @@ pub struct WaitArgs {
     pub timeout_seconds: f64,
     #[serde(default = "process_tail")]
     pub tail_lines: usize,
-}
-#[derive(Deserialize, JsonSchema)]
-pub struct DotnetBuildArgs {
-    pub project: String,
-    #[serde(default = "debug")]
-    pub configuration: String,
-    #[serde(default)]
-    pub no_restore: bool,
-}
-#[derive(Deserialize, JsonSchema)]
-pub struct DotnetTestArgs {
-    pub project: String,
-    #[serde(default = "debug")]
-    pub configuration: String,
-    #[serde(default)]
-    pub no_build: bool,
-}
-#[derive(Deserialize, JsonSchema)]
-pub struct MsbuildArgs {
-    pub project: String,
-    #[serde(default = "debug")]
-    pub configuration: String,
-    pub platform_name: Option<String>,
-    #[serde(default)]
-    pub restore: bool,
-}
-
-fn release() -> String {
-    "Release".into()
-}
-fn cargo_kind() -> String {
-    "cargo".into()
-}
-fn health_timeout() -> f64 {
-    12.0
-}
-#[derive(Deserialize, JsonSchema)]
-pub struct BuildValidateArgs {
-    pub repo: String,
-    #[serde(default = "cargo_kind")]
-    pub kind: String,
-    pub artifact: String,
-    pub project: Option<String>,
-    pub test_project: Option<String>,
-    #[serde(default = "release")]
-    pub configuration: String,
-    #[serde(default)]
-    pub allow_dirty: bool,
-}
-#[derive(Deserialize, JsonSchema)]
-pub struct ValidationStatusArgs {
-    pub validation_id: String,
-}
-#[derive(Deserialize, JsonSchema)]
-pub struct ReleaseRunArgs {
-    pub validation_id: String,
-    pub health_url: String,
-    #[serde(default)]
-    pub args: Vec<String>,
-    #[serde(default = "health_timeout")]
-    pub health_timeout_seconds: f64,
-}
-#[derive(Deserialize, JsonSchema)]
-pub struct ReleaseStatusArgs {
-    pub release_id: String,
 }

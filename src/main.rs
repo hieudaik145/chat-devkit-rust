@@ -8,7 +8,6 @@ mod search;
 mod server;
 mod telemetry;
 mod work;
-mod workflow;
 
 use anyhow::Result;
 use axum::{Router, routing::get};

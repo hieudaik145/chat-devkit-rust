@@ -20,7 +20,6 @@ just to build. Use a separate output directory, port, and binary path:
 Local acceptance commands for a running server on its configured port:
 
     .\scripts\smoke-mcp.ps1 -Url 'http://127.0.0.1:8780/mcp'
-    .\scripts\smoke-dotnet.ps1 -Url 'http://127.0.0.1:8780/mcp'
 
 Default root is the current directory. Change CHAT_DEVKIT_ALLOWED_ROOTS to a semicolon-separated list of authorized development roots. Other options:
 
@@ -58,8 +57,8 @@ and filesystem/Git work have separate concurrency pools, each with an admission
 limit of eight times its worker count. Excess calls return a retryable busy error;
 queued calls time out. Running file reads and searches cooperatively check the
 configured execution deadline and request cancellation. The server admits up to
-128 tool calls, 16 active managed processes and two build validations by default.
-The process limit is configurable; the request and validation limits are fixed.
+128 tool calls and 16 active managed processes by default.
+The process limit is configurable; the request limit is fixed.
 
 `throughput_info` reports limits plus measured per-tool p50/p95/p99, mean/max,
 queue time, errors, cancellations and in-flight counts. Percentiles use the last
@@ -124,58 +123,28 @@ PowerShell is available only after explicit trusted-session opt-in:
 
 Executable names are allowlisted, but child-process arguments and opted-in shell scripts are **not an OS-level sandbox**. Keep the server bound to loopback and use trusted clients and repositories. DevKit blocks writes to typical credential files and Git config/hooks, even inside allowed roots. A server restart ends the in-memory process registry.
 
-## MSBuild compatibility
+## Build and test from an MCP client
 
-The `msbuild` MCP tool prefers standalone `msbuild.exe` when available.
-On .NET SDK-only Windows installations where `msbuild.exe` is not on
-`PATH`, it falls back to `dotnet msbuild` with the same project/configuration
-arguments. Only an executable-not-found error triggers the fallback; build
-failures and permission errors are returned to the caller.
+Use `run_process` for project-specific commands. For example, launch
+Cargo tests with arguments `{"executable":"cargo","args":["test","--all-targets","--locked"],"cwd":"."}`,
+then pass the returned `task_id` to `process_wait`. Check the actual exit
+code and test output. DevKit manages the process; the client or project CI
+chooses the commands and defines the verification and release policy.
 
-## Build, validate and release from an MCP client
+For other installed toolchains, use the same `run_process` interface:
 
-The new workflow tools supplement the existing low-level build/process tools:
+| Executable | Example arguments |
+| --- | --- |
+| `dotnet` | `["build","MyApp.csproj"]`, `["test","MyTests.csproj"]` |
+| `dotnet` | `["msbuild","MyApp.csproj"]` (SDK MSBuild) |
+| `msbuild` | `["MyApp.sln"]` (standalone MSBuild on PATH) |
+| `python` | `["-m","pytest"]` |
 
-1. Call `build_validate` with `repo`, `kind` (`cargo` or `dotnet`), and an
-   expected build output path in `artifact`. For .NET use `project` and
-   optionally `test_project` if tests are in a different project. Choose
-   `configuration` as `Release` or `Debug` (default `Release`).
-   Example: `{"repo":"D:\\workspace\\myapp","kind":"cargo","artifact":"target/release/myapp.exe"}`.
-2. Receive `validation_id`. Poll `validation_status` until `PASS` or
-   `FAIL`. Cargo runs fmt, Clippy, actual unit tests, and build. .NET runs
-   build followed by `dotnet test` with the selected test project. A 0 exit
-   code with **no verifiable executed tests is FAIL**, not a green result.
-   Every step has a separate managed process task and exit code. Final
-   validation includes repository Git HEAD, artifact SHA-256 and persisted
-   JSON evidence under `.runtime/workflows`.
-3. Call `release_run` with the PASS `validation_id`, `health_url` such as
-   `http://127.0.0.1:9000/healthz`, and `args` for the compiled application.
-   It refuses changed Git HEAD, dirty worktrees, mismatched artifact hash, a
-   health endpoint already in use, and an attempt to run the currently serving
-   DevKit binary. Native executables run directly; .NET DLLs run via
-   `dotnet <artifact.dll>`. The new process must produce HTTP 200 on the
-   loopback health endpoint; otherwise it is stopped and marked
-   `ROLLED_BACK`. It never overwrites or stops an unrelated existing service.
-4. Call `release_status` with the `release_id` to check process and health.
-   The returned `task_id` can be stopped using the existing `kill_process`
-   tool. Release admission is serialized to avoid concurrent duplicate runs.
-
-Workflow IDs/process management are **session-scoped** to the Rust server;
-JSON evidence survives restart but active workflows are not resumed/adopted.
-No automatic release swap or migration of an existing service is performed.
-The `allow_dirty=true` option permits exploratory validation of WIP, but
-`release_run` still requires a clean matching Git HEAD; commit and rerun
-validation before release. This avoids claiming an uncommitted build is a
-verified release.
-
-Full E2E proof (isolated Git repositories and local health servers, no
-production impact):
-
-```powershell
-cargo build
-.\scripts\smoke-workflow.ps1
-```
-
+Select an allowed working directory containing the project and verify each
+command's exit status via `process_wait`. Install the toolchain and add its
+executable to the allowlist if needed. DevKit does not automatically choose
+or fall back between build tools. For Windows `.cmd` launchers such as
+`npm.cmd`, use `run_powershell` if explicitly enabled.
 
 ## Managed configuration and smoke tests
 
@@ -186,14 +155,12 @@ does not load `.env`. Logs and PID records live under ignored `.runtime/`.
 Stop and restart commands verify PID, creation time and executable path before
 termination.
 
-For the MCP and .NET smoke tests, start a server with the repository root
+For the MCP smoke test, start a server with the repository root
 allowed on an isolated port, then run:
 
 ```powershell
 .\scripts\smoke-mcp.ps1 -Url 'http://127.0.0.1:8780/mcp'
-.\scripts\smoke-dotnet.ps1 -Url 'http://127.0.0.1:8780/mcp'
 ```
 
-The MCP smoke test uses Python for process cancellation; the .NET smoke test
-requires the .NET SDK. Neither is required for normal server setup. The
-workflow smoke test uses the isolated fixture described above.
+The MCP smoke test uses Python for process cancellation. Python is not required
+for normal server setup.

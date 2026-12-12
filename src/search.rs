@@ -25,7 +25,6 @@ const SKIP: &[&str] = &[
     ".worktrees",
     ".runtime",
     ".target-validation",
-    ".target-workflow-validation",
 ];
 fn matcher(pattern: &str) -> Result<GlobMatcher> {
     Ok(Glob::new(pattern)?.compile_matcher())

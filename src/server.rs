@@ -1,14 +1,13 @@
 use crate::{
-    config::{Config, subprocess_path},
+    config::Config,
     files, git,
     params::*,
     process::ProcessManager,
     search,
     telemetry::{self, Metrics},
     work::{WorkControl, WorkPool},
-    workflow::WorkflowManager,
 };
-use anyhow::{Context, Result};
+use anyhow::Result;
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
     handler::server::{
@@ -29,7 +28,6 @@ pub struct DevServer {
     pub cfg: Arc<Config>,
     pub processes: ProcessManager,
     pub writes: Arc<Mutex<()>>,
-    pub workflows: WorkflowManager,
     router: Arc<ToolRouter<Self>>,
     metrics: Arc<Metrics>,
     blocking: WorkPool,
@@ -47,7 +45,6 @@ impl DevServer {
             ),
             cfg,
             writes: Arc::new(Mutex::new(())),
-            workflows: WorkflowManager::default(),
             router: Arc::new(Self::tool_router()),
             metrics: Arc::new(Metrics::default()),
             requests: Arc::new(Semaphore::new(128)),
@@ -72,16 +69,6 @@ fn failure(error: impl std::fmt::Display) -> ErrorData {
 fn wrap(value: Result<Value>) -> Result<Json<Value>, ErrorData> {
     value.map(Json).map_err(failure)
 }
-fn project_path(cfg: &Config, raw: &str) -> Result<(String, String)> {
-    let resolved = cfg.resolve(raw, true)?;
-    let folder = if resolved.is_dir() {
-        resolved.clone()
-    } else {
-        resolved.parent().context("missing parent")?.to_path_buf()
-    };
-    Ok((subprocess_path(&resolved), subprocess_path(&folder)))
-}
-
 #[tool_router]
 impl DevServer {
     #[tool(description = "Describe native Rust Chat DevKit server, limits, and allowed roots.")]
@@ -110,7 +97,7 @@ impl DevServer {
             "max_active_processes":self.cfg.limits.max_processes,"process_record_limit":128,
             "blocking_tasks":self.cfg.limits.blocking_tasks,"concurrent_searches":self.cfg.limits.concurrent_searches,
             "search_threads":self.cfg.limits.search_threads,"work_timeout_seconds":self.cfg.limits.work_timeout_seconds,
-            "work_admission_multiplier":crate::work::ADMISSION_MULTIPLIER,"max_tool_requests":128,"max_active_validations":2,
+            "work_admission_multiplier":crate::work::ADMISSION_MULTIPLIER,"max_tool_requests":128,
             "metrics":self.metrics.snapshot()}))
     }
     #[tool(description = "List the contents of an allowed directory.")]
@@ -341,142 +328,6 @@ impl DevServer {
         Parameters(p): Parameters<TaskArgs>,
     ) -> Result<Json<Value>, ErrorData> {
         wrap(self.processes.kill(&p.task_id).await)
-    }
-    #[tool(description = "Launch dotnet build and return managed task id.")]
-    async fn dotnet_build(
-        &self,
-        Parameters(p): Parameters<DotnetBuildArgs>,
-    ) -> Result<Json<Value>, ErrorData> {
-        let (project, cwd) = project_path(&self.cfg, &p.project).map_err(failure)?;
-        let mut args = vec![
-            "build".into(),
-            project,
-            "--configuration".into(),
-            p.configuration,
-        ];
-        if p.no_restore {
-            args.push("--no-restore".into());
-        }
-        wrap(self.processes.start(&self.cfg, "dotnet", args, &cwd).await)
-    }
-    #[tool(description = "Launch dotnet test and return managed task id.")]
-    async fn dotnet_test(
-        &self,
-        Parameters(p): Parameters<DotnetTestArgs>,
-    ) -> Result<Json<Value>, ErrorData> {
-        let (project, cwd) = project_path(&self.cfg, &p.project).map_err(failure)?;
-        let mut args = vec![
-            "test".into(),
-            project,
-            "--configuration".into(),
-            p.configuration,
-        ];
-        if p.no_build {
-            args.push("--no-build".into());
-        }
-        wrap(self.processes.start(&self.cfg, "dotnet", args, &cwd).await)
-    }
-    #[tool(
-        description = "Run Cargo or .NET build/test validation asynchronously and persist per-step evidence; requires a Git repository and explicit artifact."
-    )]
-    async fn build_validate(
-        &self,
-        Parameters(p): Parameters<BuildValidateArgs>,
-    ) -> Result<Json<Value>, ErrorData> {
-        wrap(
-            self.workflows
-                .build_validate(
-                    self.cfg.clone(),
-                    self.processes.clone(),
-                    &p.repo,
-                    &p.kind,
-                    &p.artifact,
-                    p.project,
-                    p.test_project,
-                    &p.configuration,
-                    p.allow_dirty,
-                )
-                .await,
-        )
-    }
-    #[tool(
-        description = "Get build validation status, per-step exit codes, test count, artifact SHA and evidence path."
-    )]
-    async fn validation_status(
-        &self,
-        Parameters(p): Parameters<ValidationStatusArgs>,
-    ) -> Result<Json<Value>, ErrorData> {
-        wrap(self.workflows.validation_status(&p.validation_id).await)
-    }
-    #[tool(
-        description = "Launch validated executable with SHA and Git checks; verify loopback health and stop failed startup. Cannot replace current DevKit server."
-    )]
-    async fn release_run(
-        &self,
-        Parameters(p): Parameters<ReleaseRunArgs>,
-    ) -> Result<Json<Value>, ErrorData> {
-        wrap(
-            self.workflows
-                .release_run(
-                    &self.cfg,
-                    &self.processes,
-                    &p.validation_id,
-                    &p.health_url,
-                    p.args,
-                    p.health_timeout_seconds,
-                )
-                .await,
-        )
-    }
-    #[tool(
-        description = "Inspect managed release process, health and persisted evidence; stop using kill_process with its task_id."
-    )]
-    async fn release_status(
-        &self,
-        Parameters(p): Parameters<ReleaseStatusArgs>,
-    ) -> Result<Json<Value>, ErrorData> {
-        wrap(
-            self.workflows
-                .release_status(&self.processes, &p.release_id)
-                .await,
-        )
-    }
-    #[tool(description = "Launch msbuild and return managed task id.")]
-    async fn msbuild(
-        &self,
-        Parameters(p): Parameters<MsbuildArgs>,
-    ) -> Result<Json<Value>, ErrorData> {
-        let (project, cwd) = project_path(&self.cfg, &p.project).map_err(failure)?;
-        let mut args = vec![project, format!("/p:Configuration={}", p.configuration)];
-        if let Some(platform) = p.platform_name {
-            args.push(format!("/p:Platform={platform}"));
-        }
-        if p.restore {
-            args.push("/restore".into());
-        }
-        // Prefer standalone MSBuild when installed (e.g. Visual Studio).
-        // .NET SDK installations may only expose `dotnet msbuild`; fall back
-        // strictly when the executable is missing, not on build failures or
-        // permission errors.
-        let started = self
-            .processes
-            .start(&self.cfg, "msbuild", args.clone(), &cwd)
-            .await;
-        let started = match started {
-            Err(error)
-                if error
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
-            {
-                let mut sdk_args = vec!["msbuild".into()];
-                sdk_args.extend(args);
-                self.processes
-                    .start(&self.cfg, "dotnet", sdk_args, &cwd)
-                    .await
-            }
-            other => other,
-        };
-        wrap(started)
     }
 }
 #[tool_handler(

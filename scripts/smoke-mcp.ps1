@@ -32,8 +32,8 @@ $init = Invoke-DevMcp 'initialize' @{
 Assert-True ($null -ne $init.serverInfo) 'initialize'
 $listing = Invoke-DevMcp 'tools/list' @{}
 $names = @($listing.tools | ForEach-Object { $_.name })
-Assert-True ($names.Count -eq 26) "26 tools, got $($names.Count)"
-foreach ($tool in @('server_info','throughput_info','list_directory','read_file','read_files','write_file','apply_patch','find_files','search_text','git_status','git_diff','git_branch','git_snapshot','run_process','run_powershell','process_status','process_output','process_wait','kill_process','dotnet_build','dotnet_test','msbuild','build_validate','validation_status','release_run','release_status')) {
+Assert-True ($names.Count -eq 19) "19 tools, got $($names.Count)"
+foreach ($tool in @('server_info','throughput_info','list_directory','read_file','read_files','write_file','apply_patch','find_files','search_text','git_status','git_diff','git_branch','git_snapshot','run_process','run_powershell','process_status','process_output','process_wait','kill_process')) {
     Assert-True ($tool -in $names) "tool $tool exposed"
 }
 $info = Invoke-Tool 'server_info' @{}

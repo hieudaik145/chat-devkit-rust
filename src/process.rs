@@ -86,13 +86,7 @@ impl ProcessManager {
         )
         .await
     }
-    pub async fn spawn(
-        &self,
-        cfg: &Config,
-        exe: &str,
-        args: Vec<String>,
-        cwd: &str,
-    ) -> Result<Value> {
+    async fn spawn(&self, cfg: &Config, exe: &str, args: Vec<String>, cwd: &str) -> Result<Value> {
         let permit = self
             .slots
             .clone()
