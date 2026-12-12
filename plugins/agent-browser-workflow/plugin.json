@@ -1,0 +1,23 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "agent-browser-workflow",
+  "version": "1.0.4",
+  "description": "Skills-only workflow for controlling the locally installed agent-browser CLI on Windows through the already-connected Chat DevKit plugin. No additional MCP server, tunnel, or credentials.",
+  "author": {
+    "name": "Hieu Vo"
+  },
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "capabilities": [],
+        "category": "Productivity",
+        "defaultPrompt": "Use Agent Browser Workflow with Chat DevKit to inspect a website in an isolated browser session.",
+        "developerName": "Hieu Vo",
+        "displayName": "Agent Browser Workflow",
+        "longDescription": "Use the existing Chat DevKit connection to drive agent-browser on your Windows workstation. Provides a safe session-based browser automation procedure, live CLI skill lookup, accessibility snapshots, and task verification; adds no server or tunnel.",
+        "shortDescription": "Browser CLI through DevKit"
+      }
+    }
+  },
+  "license": "MIT"
+}

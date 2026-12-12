@@ -1,0 +1,6 @@
+interface:
+  display_name: Agent Desktop Workflow
+  short_description: Windows desktop via DevKit
+  default_prompt: Use agent-desktop through Chat DevKit to inspect an app on my Windows desktop read-only.
+policy:
+  allow_implicit_invocation: true

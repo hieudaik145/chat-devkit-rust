@@ -1,0 +1,6 @@
+interface:
+  display_name: Agent Browser Workflow
+  short_description: Browser CLI through DevKit
+  default_prompt: Use Agent Browser Workflow via Chat DevKit to inspect a website in a separate browser session.
+policy:
+  allow_implicit_invocation: true

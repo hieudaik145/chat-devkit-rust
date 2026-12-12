@@ -1,0 +1,22 @@
+{
+  "interface": {
+    "capabilities": [],
+    "category": "Productivity",
+    "defaultPrompt": [
+      "Use Agent Desktop through DevKit to inspect the open windows on my Windows PC without clicking or changing anything.",
+      "Use Agent Desktop through DevKit to inspect the UI of the Windows app I specify and report its visible controls."
+    ],
+    "developerName": "Hieu Vo",
+    "displayName": "Agent Desktop Workflow",
+    "longDescription": "Operate Windows applications through the native agent-desktop CLI on the user’s signed-in PC using the already-connected Chat DevKit tool. Includes observe-act-verify and safe PowerShell workflows; no new MCP tools, server, tunnel, or credentials.",
+    "shortDescription": "Windows desktop via DevKit"
+  },
+  "name": "agent-desktop-workflow",
+  "version": "1.0.1",
+  "description": "Skills-only Windows desktop automation via the existing Chat DevKit plugin and locally installed agent-desktop CLI. No additional MCP server, tunnel, or credentials.",
+  "author": {
+    "name": "Hieu Vo"
+  },
+  "keywords": [],
+  "skills": "./skills"
+}
