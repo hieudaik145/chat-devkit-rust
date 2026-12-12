@@ -1,0 +1,13 @@
+/target/
+/.env
+/.env.*
+/*.log
+/.idea/
+/.vscode/
+/bench-results/
+# Nested project fixture build artifacts
+**/obj/
+**/bin/
+/.target-validation/
+/.runtime/
+/.target-workflow-validation/
