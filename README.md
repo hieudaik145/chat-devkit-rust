@@ -48,6 +48,7 @@ build, test and release decisions remain with you and the coding agent.
 - Scoped filesystem access, allowlisted executables and opt-in PowerShell.
 - Run project-specific build and test commands through managed processes.
 - Optional browser and Windows desktop workflows using the same MCP connection.
+- Optional [Continue Helper Standalone](browser-extension/chatgpt-continue-helper/README.md) browser extension for selected ChatGPT conversations: guarded continuation, prompt queue, goal review and handoff after a native conversation-length error. No additional MCP tools or server required.
 
 ## Available MCP tools (19)
 
@@ -90,10 +91,11 @@ repository itself to be the allowed root. Add `-EnablePowerShell` only if
 you deliberately need trusted PowerShell execution.
 
 Setup creates an ignored `.env` if absent, builds the locked Rust release
-using Cargo's build cache, starts the local server, and verifies MCP tool
-discovery and identity. Run it again to reuse a matching owned server
-without rebuilding or restarting. The first build needs access to uncached
-Cargo dependencies.
+using Cargo's build cache, starts the local server, and verifies identity,
+all 19 tool names and annotations, allowed roots, executable allowlist,
+PowerShell/bypass settings and resource limits. Run it again to reuse a
+matching owned server without rebuilding or restarting. The first build
+needs access to uncached Cargo dependencies.
 
 | Want to... | Command |
 | --- | --- |
@@ -131,11 +133,26 @@ Use the actual endpoint printed by setup if you changed the port.
 ChatGPT Web cannot call your PC's loopback address directly.
 The recommended connection is OpenAI's
 [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels),
-where available. Configure the official tunnel client on your machine to
-forward to your local MCP URL. Create a tunnel in your own OpenAI Platform
-organization, associate it with the intended ChatGPT workspace, and
-follow the official client setup and readiness checks. Keep both DevKit
-and the tunnel client running while using ChatGPT.
+where available. Create a tunnel in your own OpenAI Platform organization
+and associate it with the ChatGPT workspace you intend to use. You need
+the relevant tunnel permissions and a runtime API key. Download the
+[official tunnel-client](https://github.com/openai/tunnel-client/releases/latest)
+and follow its `help quickstart` and the HTTP-server setup in the official
+guide. Set its upstream MCP URL to the local URL printed by DevKit setup.
+Keep API keys in your local credential/configuration mechanism, not in
+this repository or ChatGPT prompts.
+
+After configuring a named profile (for example `chat-devkit`), verify it
+and start the connection in a separate PowerShell window:
+
+```powershell
+tunnel-client doctor --profile chat-devkit --explain
+tunnel-client run --profile chat-devkit
+```
+
+Use your actual profile name and installed executable path. Keep DevKit
+and the tunnel client running while using ChatGPT. This is an outbound
+private connection, not a public plugin distribution endpoint.
 
 Alternatively, use your own authenticated HTTPS MCP endpoint that securely
 forwards to DevKit. Do not expose the unauthenticated DevKit server
@@ -197,6 +214,25 @@ do not use it on data that you are not authorized to share.
 Public GitHub source does not mean your personal development machine is a
 public MCP service. Each user creates their own private connection.
 
+### Updating DevKit
+
+After updating the source, finish any active development tasks, then from
+this repository run:
+
+```powershell
+.\scripts\stop-all.ps1
+git pull --ff-only
+.\scripts\setup.ps1
+```
+
+If using a custom `-EnvFile`, pass it to setup again. Do not use
+`-UseExistingBinary` when you intend to rebuild from source. Setup warns
+about a revision mismatch and rejects incompatible tool metadata or runtime
+configuration. In ChatGPT Plugins, refresh the installed custom MCP server
+connection after changing tools, schemas or annotations; reconnect/select
+it in a new chat if needed. Check `server_info` before continuing.
+See the [OpenAI plugin quickstart](https://developers.openai.com/plugins/build/app-quickstart).
+
 ### Other MCP clients (optional)
 
 A compatible local MCP client can connect directly to the Streamable HTTP
@@ -251,9 +287,28 @@ Logs: `.runtime/logs/`.
 | Port occupied | Choose a free port on first setup or change the existing config. Do not stop another service. |
 | CLI missing | Install its npm package and ensure its `.cmd` is on PATH. |
 | PowerShell disabled | Set `CHAT_DEVKIT_ENABLE_POWERSHELL=true` in `.env` only for trusted use, clear overrides, restart. |
-| Running server has old settings | Stop/restart the owned server; check `server_info`. |
+| Running server has old settings or tool metadata | Stop the owned server, run setup with the intended configuration and refresh the ChatGPT plugin connection. |
 | Startup/health failure | Run `doctor.ps1` and inspect `.runtime/logs/devkit.stderr.log`. |
 | Local checks pass but ChatGPT cannot call tools | Check the tunnel client is ready and linked to the intended workspace (or verify your authenticated HTTPS connection), plugin installation and permissions. Call `server_info` from ChatGPT. |
+
+## CI-built binary (optional)
+
+The [Windows CI workflow](.github/workflows/ci.yml) builds and tests the
+server, then uploads a `chat-devkit-windows-x64` artifact containing
+`chat-devkit.exe` and `SHA256.txt` after successful checks. Once a successful
+run is available, select the artifact for the same commit as your checkout,
+verify the executable's SHA-256 against the included checksum, and place it
+at `target\release\chat-devkit.exe` in the checkout. Run:
+
+```powershell
+Get-FileHash .\target\release\chat-devkit.exe -Algorithm SHA256
+.\scripts\setup.ps1 -AllowedRoots 'D:\projects' -UseExistingBinary
+```
+
+Compare the hash before running setup. Git and PowerShell are still needed;
+a compiler is not needed when using a compatible existing binary.
+CI artifacts are not tagged GitHub Releases and may expire. Do not assume
+a release download exists until one has been published.
 
 ## Development and reference
 

@@ -7,7 +7,16 @@ use tokio::process::Command;
 async fn git(cfg: &Config, cwd: &Path, args: &[&str]) -> Result<Value> {
     cfg.executable("git")?;
     let mut command = Command::new("git");
-    command.args(args).current_dir(cwd).kill_on_drop(true);
+    // Read-only Git tools should not refresh/write the index or invoke external diff drivers.
+    command
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .arg("-c")
+        .arg("core.fsmonitor=false");
+    command.args(args);
+    if args.first() == Some(&"diff") {
+        command.args(["--no-ext-diff", "--no-textconv"]);
+    }
+    command.current_dir(cwd).kill_on_drop(true);
     let result = output::capture(
         &mut command,
         cfg.limits.max_output_bytes,
@@ -42,12 +51,31 @@ pub async fn branch(cfg: &Config, repo: &str) -> Result<Value> {
         git(cfg, &cwd, &["branch", "--show-current"]),
         git(cfg, &cwd, &["rev-parse", "HEAD"])
     )?;
-    Ok(
-        json!({"cwd":cwd.display().to_string(),"branch":branch["output"].as_str().unwrap_or("").trim(),
-        "head":if head["return_code"]==0{Some(head["output"].as_str().unwrap_or("").trim())}else{None},
-        "return_code":if branch["return_code"]==0 && head["return_code"]==0{0}else{1}}),
-    )
+    let mut result = json!({"cwd":cwd.display().to_string(),"branch":branch["output"].as_str().unwrap_or("").trim(),
+        "head":if head["return_code"]==0{Some(head["output"].as_str().unwrap_or("").trim())}else{None}});
+    add_command_metadata(&mut result, &[("branch", &branch), ("head", &head)]);
+    Ok(result)
 }
+// Keep the existing response fields while exposing incomplete or failed subcommands.
+fn add_command_metadata(result: &mut Value, commands: &[(&str, &Value)]) {
+    let mut codes = serde_json::Map::new();
+    let mut truncated = Vec::new();
+    for (name, command) in commands {
+        codes.insert((*name).to_owned(), command["return_code"].clone());
+        if command["output_truncated"] == true {
+            truncated.push(*name);
+        }
+    }
+    result["return_code"] = json!(if codes.values().all(|code| *code == 0) {
+        0
+    } else {
+        1
+    });
+    result["output_truncated"] = json!(!truncated.is_empty());
+    result["truncated_fields"] = json!(truncated);
+    result["return_codes"] = Value::Object(codes);
+}
+
 pub async fn snapshot(cfg: &Config, repo: &str, include_diff: bool) -> Result<Value> {
     let cwd = cfg.resolve(repo, true)?;
     let (status, branch, head, unstaged, staged) = tokio::try_join!(
@@ -59,8 +87,14 @@ pub async fn snapshot(cfg: &Config, repo: &str, include_diff: bool) -> Result<Va
     )?;
     let mut result = json!({"cwd":cwd.display().to_string(),"branch":branch["output"].as_str().unwrap_or("").trim(),
         "head":head["output"].as_str().unwrap_or("").trim(),
-        "status":status["output"],"unstaged_diff_stat":unstaged["output"],"staged_diff_stat":staged["output"],
-        "return_code":if status["return_code"]==0 && branch["return_code"]==0 && head["return_code"]==0{0}else{1}});
+        "status":status["output"],"unstaged_diff_stat":unstaged["output"],"staged_diff_stat":staged["output"]});
+    let mut commands = vec![
+        ("status", &status),
+        ("branch", &branch),
+        ("head", &head),
+        ("unstaged_diff_stat", &unstaged),
+        ("staged_diff_stat", &staged),
+    ];
     if include_diff {
         let (diff, staged_diff) = tokio::try_join!(
             git(cfg, &cwd, &["diff"]),
@@ -68,12 +102,32 @@ pub async fn snapshot(cfg: &Config, repo: &str, include_diff: bool) -> Result<Va
         )?;
         result["diff"] = diff["output"].clone();
         result["staged_diff"] = staged_diff["output"].clone();
+        commands.extend([("diff", &diff), ("staged_diff", &staged_diff)]);
+        add_command_metadata(&mut result, &commands);
+    } else {
+        add_command_metadata(&mut result, &commands);
     }
     Ok(result)
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn command_metadata_preserves_failed_and_truncated_fields() {
+        let mut result = json!({});
+        let clean = json!({"return_code":0,"output_truncated":false});
+        let cut = json!({"return_code":0,"output_truncated":true});
+        let failed = json!({"return_code":128,"output_truncated":false});
+        add_command_metadata(
+            &mut result,
+            &[("status", &clean), ("diff", &cut), ("staged_diff", &failed)],
+        );
+        assert_eq!(result["return_code"], 1);
+        assert_eq!(result["output_truncated"], true);
+        assert_eq!(result["truncated_fields"], json!(["diff"]));
+        assert_eq!(result["return_codes"]["staged_diff"], 128);
+    }
+
     #[tokio::test]
     async fn git_status_in_temp_repo() {
         let dir = tempfile::tempdir().unwrap();

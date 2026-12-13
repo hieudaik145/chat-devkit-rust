@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Continue Helper Standalone — Tab Monitor</title>
+  <link rel="stylesheet" href="monitor.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">Continue Helper Standalone</p>
+        <h1>Tab monitor</h1>
+        <p class="subtitle">Live status and recovery controls for every open ChatGPT tab.</p>
+      </div>
+      <div class="global-actions">
+        <label class="toggle global-mode">
+          <input id="silent-monitor" type="checkbox">
+          <span>Silent Monitor</span>
+        </label>
+        <button id="refresh-list" type="button">Refresh status</button>
+        <button id="monitor-all" type="button">Monitor all</button>
+        <button id="monitor-none" type="button">Monitor none</button>
+      </div>
+    </header>
+
+    <section class="summary" aria-live="polite">
+      <div><span>Open tabs</span><strong id="summary-total">0</strong></div>
+      <div><span>Monitored</span><strong id="summary-monitored">0</strong></div>
+      <div><span>Running</span><strong id="summary-running">0</strong></div>
+      <div><span>Needs attention</span><strong id="summary-attention">0</strong></div>
+      <div class="wide"><span>Last dashboard check</span><strong id="summary-checked">—</strong></div>
+    </section>
+
+    <div id="dashboard-message" class="dashboard-message">Quiet live probes run only for monitor-selected tabs. Manual recovery actions preserve drafts and attachments.</div>
+    <section id="tab-list" class="tab-list" aria-live="polite"></section>
+    <p id="empty-state" class="empty-state" hidden>No ChatGPT tabs are open in Chrome.</p>
+  </main>
+  <script src="core.js"></script>
+  <script src="monitor.js"></script>
+</body>
+</html>

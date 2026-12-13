@@ -119,9 +119,25 @@ function Invoke-SetupTool([string]$name,$arguments) {
     $r.structuredContent
 }
 $init = Invoke-SetupMcp 'initialize' @{protocolVersion='2025-11-25';capabilities=@{};clientInfo=@{name='chat-devkit-setup';version='1.0'}}
-$names = @((Invoke-SetupMcp 'tools/list' @{}).tools | ForEach-Object {$_.name})
-foreach ($name in @('server_info','run_powershell','process_wait')) {
-    if ($name -notin $names) { throw "Missing expected MCP tool: $name" }
+$tools = @((Invoke-SetupMcp 'tools/list' @{}).tools)
+$names = @($tools | ForEach-Object {$_.name})
+$readOnly = @('server_info','throughput_info','list_directory','read_file','read_files','find_files','search_text','git_status','git_diff','git_branch','git_snapshot','process_status','process_output','process_wait')
+$mutating = @('write_file','apply_patch','run_process','run_powershell','kill_process')
+$expected = @($readOnly + $mutating)
+if ($names.Count -ne $expected.Count -or (Compare-Object ($expected | Sort-Object) ($names | Sort-Object))) {
+    throw 'MCP tool catalog differs from this checkout. Stop the owned server, rebuild, and run setup again.'
+}
+foreach ($tool in $tools) {
+    $ro = $tool.name -in $readOnly
+    $world = $tool.name -in @('run_process','run_powershell')
+    if (-not $tool.PSObject.Properties['annotations']) { throw 'MCP tool metadata is outdated; rebuild and restart.' }
+    $annotations = $tool.annotations
+    foreach ($key in @('readOnlyHint','destructiveHint','openWorldHint')) {
+        if (-not $annotations -or -not $annotations.PSObject.Properties[$key]) { throw "Missing MCP annotation $key for $($tool.name); rebuild and restart." }
+    }
+    if ($annotations.readOnlyHint -ne $ro -or $annotations.destructiveHint -ne (-not $ro) -or $annotations.openWorldHint -ne $world) {
+        throw "Unexpected MCP annotations for $($tool.name); rebuild and restart."
+    }
 }
 $info = Invoke-SetupTool 'server_info' @{}
 $owned = Get-DevKitManagedProcess -PidFile $p.DevKitPid
@@ -131,6 +147,35 @@ if (-not $owned -or $info.name -ne 'chat-devkit' -or $info.pid -ne $owned.Id -or
 $actualRoots = @(Get-RootKeys @($info.allowed_roots))
 if (($expectedRoots -join ';') -ne ($actualRoots -join ';') -or $info.powershell_enabled -ne $shell -or $info.bypass_permissions) {
     throw 'Running server permissions differ from effective config. Explicitly restart the owned instance with the intended settings.'
+}
+$exeDefault = 'git,cargo,rustc,dotnet,msbuild,cmake,make,ninja,rg,python,node,npm'
+$expectedExecutables = @((Get-DevKitValue $cfg 'CHAT_DEVKIT_EXECUTABLES' $exeDefault).Split(',') | ForEach-Object {$_.Trim().ToLowerInvariant()} | Where-Object {$_} | Sort-Object -Unique)
+$actualExecutables = @($info.allowed_executables | Sort-Object -Unique)
+if (($expectedExecutables -join ',') -ne ($actualExecutables -join ',')) {
+    throw 'Running server executable allowlist differs from effective config. Explicitly restart the owned instance.'
+}
+$limits = Invoke-SetupTool 'throughput_info' @{}
+$checks = @(
+    @('CHAT_DEVKIT_MAX_FILE_BYTES','max_file_bytes','536870912'),
+    @('CHAT_DEVKIT_MAX_OUTPUT_BYTES','max_output_bytes','262144'),
+    @('CHAT_DEVKIT_MAX_LINE_BYTES','max_line_bytes','65536'),
+    @('CHAT_DEVKIT_MAX_PROCESSES','max_active_processes','16'),
+    @('CHAT_DEVKIT_BLOCKING_TASKS','blocking_tasks','8'),
+    @('CHAT_DEVKIT_CONCURRENT_SEARCHES','concurrent_searches','4'),
+    @('CHAT_DEVKIT_SEARCH_THREADS','search_threads','1'),
+    @('CHAT_DEVKIT_WORK_TIMEOUT_SECONDS','work_timeout_seconds','30')
+)
+foreach ($check in $checks) {
+    $wanted = [long](Get-DevKitValue $cfg $check[0] $check[2])
+    if (-not $limits.PSObject.Properties[$check[1]] -or [long]$limits.($check[1]) -ne $wanted) {
+        throw "Running server resource limit $($check[0]) differs from effective config. Explicitly restart the owned instance."
+    }
+}
+# A matching catalog/config is readiness, not proof that a reused binary was
+# built from today's checkout (for example after a Git pull).
+$revision = (& git -C $p.Root rev-parse --short=12 HEAD 2>$null)
+if ($LASTEXITCODE -eq 0 -and $revision -and $info.git_revision -ne $revision) {
+    Write-Warning "Binary revision $($info.git_revision) differs from checkout $revision. For a source update, stop the owned server and rerun setup without -UseExistingBinary."
 }
 foreach ($item in $Workflow) {
     $probe = if ($item -eq 'Browser') {
@@ -147,5 +192,5 @@ foreach ($item in $Workflow) {
 }
 Write-Host "[Setup] READY: $url ($($names.Count) tools; PowerShell=$shell; bypass=false)"
 Write-Host "[Setup] Allowed roots: $roots"
-Write-Host '[Setup] Connect a Streamable HTTP MCP client and call server_info. See plugins/README.md for optional skills.'
+Write-Host '[Setup] Next: connect your private ChatGPT Web custom MCP plugin (README.md), then call server_info. See plugins/README.md for optional skills.'
 Write-Output 'DEVKIT_SETUP_PASS'

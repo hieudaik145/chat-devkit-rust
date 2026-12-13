@@ -13,6 +13,7 @@ use std::{
 use tokio::{
     process::Command,
     sync::{Mutex, Notify, RwLock, Semaphore, mpsc},
+    task::JoinSet,
 };
 use uuid::Uuid;
 
@@ -32,6 +33,7 @@ struct State {
     finished_at: Option<f64>,
     return_code: Option<i32>,
     running: bool,
+    output_complete: bool,
     output: OutputBuffer,
 }
 struct Entry {
@@ -119,6 +121,7 @@ impl ProcessManager {
             finished_at: None,
             return_code: None,
             running: true,
+            output_complete: false,
             output: OutputBuffer::new(cfg.max_output_lines, cfg.limits.max_output_bytes),
         };
         let entry = Arc::new(Entry {
@@ -148,20 +151,25 @@ impl ProcessManager {
             .limits
             .max_line_bytes
             .min(cfg.limits.max_output_bytes.saturating_sub(1));
-        let a = tokio::spawn(drain(stdout, entry.clone(), limit));
-        let b = tokio::spawn(drain(stderr, entry.clone(), limit));
+        let mut drains = JoinSet::new();
+        drains.spawn(drain(stdout, entry.clone(), limit));
+        drains.spawn(drain(stderr, entry.clone(), limit));
         let finish = entry.clone();
         tokio::spawn(async move {
-            let _permit = permit;
             let result = tokio::select! {
                 status=child.wait()=>status,
                 _=rx.recv()=>{let _=child.kill().await;child.wait().await}
             };
-            let _ = tokio::join!(a, b);
+            // Descendants can inherit pipes even after the owned child exits.
+            // Bound the final drain; never terminate independent descendants.
+            let output_complete = finish_drains(&mut drains).await;
             let mut s = finish.state.lock().await;
             s.return_code = result.ok().and_then(|x| x.code());
+            s.output_complete = output_complete;
+            s.output.truncated |= !output_complete;
             s.running = false;
             s.finished_at = Some(now());
+            drop(permit);
             drop(s);
             finish.notify.notify_waiters();
         });
@@ -181,7 +189,7 @@ impl ProcessManager {
         Ok(
             json!({"task_id":s.id,"command":s.command,"cwd":s.cwd,"pid":s.pid,
             "running":s.running,"return_code":s.return_code,"created_at":s.created_at,
-            "finished_at":s.finished_at,"buffered_lines":s.output.len(),"output_truncated":s.output.truncated,
+            "finished_at":s.finished_at,"buffered_lines":s.output.len(),"output_complete":s.output_complete,"output_truncated":s.output.truncated,
             "buffered_bytes":s.output.bytes,"max_output_bytes":s.output.max_bytes}),
         )
     }
@@ -193,7 +201,7 @@ impl ProcessManager {
         Ok(
             json!({"task_id":s.id,"command":s.command,"cwd":s.cwd,"pid":s.pid,
             "running":s.running,"return_code":s.return_code,"created_at":s.created_at,
-            "finished_at":s.finished_at,"buffered_lines":s.output.len(),"output_truncated":s.output.truncated,
+            "finished_at":s.finished_at,"buffered_lines":s.output.len(),"output_complete":s.output_complete,"output_truncated":s.output.truncated,
             "buffered_bytes":s.output.bytes,"max_output_bytes":s.output.max_bytes,
             "tail_lines":tail,"output":output}),
         )
@@ -210,41 +218,74 @@ impl ProcessManager {
             let s = item.state.lock().await;
             !s.running
         };
-        let completed = done
-            || tokio::time::timeout(
+        if !done {
+            let _ = tokio::time::timeout(
                 Duration::from_secs_f64(timeout_seconds.clamp(0.0, 60.0)),
                 notified,
             )
-            .await
-            .is_ok();
+            .await;
+        }
         let mut value = self.output(id, tail_lines).await?;
         value["wait_seconds"] = json!(timeout_seconds.clamp(0.0, 60.0));
-        value["output_complete"] = json!(completed);
-        value["wait_timed_out"] = json!(!completed && value["running"] == true);
+        value["wait_timed_out"] = json!(value["running"] == true);
         Ok(value)
     }
     pub async fn kill(&self, id: &str) -> Result<Value> {
         let entry = self.get(id).await?;
         if entry.state.lock().await.running {
-            entry
-                .cancel
-                .send(())
-                .await
-                .context("cancel channel closed")?;
+            // Duplicate cancellation or a child that already exited is harmless.
+            // wait() reports the actual terminal state rather than the send result.
+            let _ = entry.cancel.try_send(());
         }
         self.wait(id, 5.0, 200).await
     }
 }
-async fn drain<T: tokio::io::AsyncRead + Unpin>(reader: T, entry: Arc<Entry>, cap: usize) {
+async fn finish_drains(drains: &mut JoinSet<std::io::Result<()>>) -> bool {
+    let result = tokio::time::timeout(Duration::from_secs(1), async {
+        let mut complete = true;
+        while let Some(result) = drains.join_next().await {
+            complete &= matches!(result, Ok(Ok(())));
+        }
+        complete
+    })
+    .await;
+    match result {
+        Ok(complete) => complete,
+        Err(_) => {
+            // Abort and join collectors so no late writes can follow completion.
+            drains.shutdown().await;
+            false
+        }
+    }
+}
+
+async fn drain<T: tokio::io::AsyncRead + Unpin>(
+    reader: T,
+    entry: Arc<Entry>,
+    cap: usize,
+) -> std::io::Result<()> {
     let mut lines = BoundedLines::new(reader, cap);
-    while let Ok(Some(line)) = lines.next().await {
+    while let Some(line) = lines.next().await? {
         let mut state = entry.state.lock().await;
         state.output.push(line);
     }
+    Ok(())
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn final_drain_is_bounded_and_collector_errors_are_visible() {
+        let mut drains = JoinSet::new();
+        drains.spawn(async { Ok(()) });
+        assert!(finish_drains(&mut drains).await);
+        drains.spawn(async { Err(std::io::Error::other("pipe error")) });
+        assert!(!finish_drains(&mut drains).await);
+        drains.spawn(std::future::pending::<std::io::Result<()>>());
+        assert!(!finish_drains(&mut drains).await);
+        assert!(drains.is_empty());
+    }
+
     #[tokio::test]
     async fn process_output_and_wait() {
         let dir = tempfile::tempdir().unwrap();
@@ -274,6 +315,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(result["return_code"], 0);
+        assert_eq!(result["output_complete"], true);
+        assert_eq!(result["wait_timed_out"], false);
         assert!(result["output"].as_str().unwrap().contains("git version"));
         assert!(pm.powershell(&cfg, "Write-Host 'no'", ".").await.is_err());
     }

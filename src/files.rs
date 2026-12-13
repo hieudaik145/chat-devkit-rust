@@ -1,7 +1,4 @@
-use crate::{
-    config::{Config, read_text_lossy},
-    work::WorkControl,
-};
+use crate::{config::Config, work::WorkControl};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -210,71 +207,165 @@ pub fn write(
         "new_sha256":sha(content.as_bytes()),"bytes":content.len()}),
     )
 }
-fn parse_hunk_header(line: &str) -> Result<usize> {
-    static RE: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@").unwrap());
-    let cap = RE.captures(line).context("invalid unified hunk header")?;
-    Ok(cap[1].parse::<usize>()?.saturating_sub(1))
+fn hunk_range(start: &str, count: Option<&str>) -> Result<(usize, usize)> {
+    let start: usize = start.parse()?;
+    let count: usize = count.unwrap_or("1").parse()?;
+    // Empty ranges denote the position after start lines, including line zero.
+    let index = if count == 0 {
+        start
+    } else {
+        start.checked_sub(1).context("invalid hunk line number")?
+    };
+    Ok((index, count))
 }
-pub fn patch(cfg: &Config, path: &str, diff: &str) -> Result<Value> {
-    let target = cfg.writable(path)?;
-    let previous = read_text_lossy(&target)?;
-    let trailing = previous.ends_with('\n');
-    let mut lines: Vec<String> = previous.lines().map(str::to_owned).collect();
-    let mut iterator = diff.lines().peekable();
-    let mut offset: isize = 0;
+
+fn parse_hunk_header(line: &str) -> Result<((usize, usize), (usize, usize))> {
+    static RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: .*)?$").unwrap()
+    });
+    let cap = RE.captures(line).context("invalid unified hunk header")?;
+    Ok((
+        hunk_range(&cap[1], cap.get(2).map(|m| m.as_str()))?,
+        hunk_range(&cap[3], cap.get(4).map(|m| m.as_str()))?,
+    ))
+}
+
+#[derive(Clone, Copy)]
+struct TextLine<'a> {
+    text: &'a str,
+    ending: &'a str,
+}
+
+fn split_line(line: &str) -> TextLine<'_> {
+    if let Some(text) = line.strip_suffix("\r\n") {
+        TextLine {
+            text,
+            ending: "\r\n",
+        }
+    } else if let Some(text) = line.strip_suffix('\n') {
+        TextLine { text, ending: "\n" }
+    } else {
+        TextLine {
+            text: line,
+            ending: "",
+        }
+    }
+}
+
+fn patched_text(previous: &str, diff: &str) -> Result<(String, usize)> {
+    let lines: Vec<_> = previous.split_inclusive('\n').map(split_line).collect();
+    let ending = lines
+        .iter()
+        .find(|line| !line.ending.is_empty())
+        .map(|line| line.ending)
+        .unwrap_or("\n");
+    let mut rows = diff.lines().peekable();
+    // Accept hunk-only patches or a single ordinary Git/unified-diff preamble.
+    // The explicit tool path is the sole target; reject multi-file patches.
+    if rows
+        .peek()
+        .is_some_and(|row| row.starts_with("diff --git "))
+    {
+        rows.next();
+        if rows.peek().is_some_and(|row| row.starts_with("index ")) {
+            rows.next();
+        }
+    }
+    if rows.peek().is_some_and(|row| row.starts_with("--- ")) {
+        rows.next();
+        if !rows.next().is_some_and(|row| row.starts_with("+++ ")) {
+            bail!("missing unified diff new-file header");
+        }
+    }
+    let mut output = Vec::new();
+    let mut cursor = 0usize;
     let mut hunks = 0usize;
-    while let Some(line) = iterator.next() {
-        if !line.starts_with("@@ ") {
-            continue;
+    while let Some(header) = rows.next() {
+        let ((old_index, old_count), (new_index, new_count)) = parse_hunk_header(header)?;
+        let old_end = old_index
+            .checked_add(old_count)
+            .context("hunk range overflow")?;
+        if old_index < cursor || old_end > lines.len() || (old_count == 0 && new_count == 0) {
+            bail!("invalid or overlapping hunk range");
+        }
+        output.extend_from_slice(&lines[cursor..old_index]);
+        cursor = old_index;
+        if output.len() != new_index {
+            bail!("new hunk position does not match preceding changes");
+        }
+        let mut added = 0usize;
+        while cursor < old_end || added < new_count {
+            let row = rows.next().context("incomplete unified diff hunk")?;
+            let marker = row.as_bytes().first().copied().context("empty patch row")?;
+            if !matches!(marker, b' ' | b'-' | b'+') {
+                bail!("unexpected patch row: {row}");
+            }
+            let text = &row[1..];
+            let no_newline = rows.peek() == Some(&"\\ No newline at end of file");
+            if no_newline {
+                rows.next();
+            }
+            if marker != b'+' {
+                if cursor >= old_end {
+                    bail!("hunk contains too many source lines");
+                }
+                let line = lines[cursor];
+                if line.text != text || line.ending.is_empty() != no_newline {
+                    bail!(
+                        "patch context or line ending mismatch at line {}",
+                        cursor + 1
+                    );
+                }
+                cursor += 1;
+                if marker == b' ' {
+                    output.push(line);
+                }
+            } else {
+                output.push(TextLine {
+                    text,
+                    ending: if no_newline { "" } else { ending },
+                });
+            }
+            if marker != b'-' {
+                added += 1;
+                if added > new_count {
+                    bail!("hunk contains too many output lines");
+                }
+            }
         }
         hunks += 1;
-        let old_index = parse_hunk_header(line)?;
-        let position = (old_index as isize + offset)
-            .try_into()
-            .context("negative hunk offset")?;
-        let mut index: usize = position;
-        if index > lines.len() {
-            bail!("hunk starts past end of file");
-        }
-        while let Some(row) = iterator.peek().copied() {
-            if row.starts_with("@@ ") || row.starts_with("--- ") || row.starts_with("+++ ") {
-                break;
-            }
-            iterator.next();
-            if row.starts_with("\\ No newline") {
-                continue;
-            }
-            let (marker, text) = row.split_at(1);
-            match marker {
-                " " => {
-                    if lines.get(index).map(String::as_str) != Some(text) {
-                        bail!("patch context mismatch at line {}", index + 1);
-                    }
-                    index += 1;
-                }
-                "-" => {
-                    if lines.get(index).map(String::as_str) != Some(text) {
-                        bail!("patch removal mismatch at line {}", index + 1);
-                    }
-                    lines.remove(index);
-                    offset -= 1;
-                }
-                "+" => {
-                    lines.insert(index, text.to_string());
-                    index += 1;
-                    offset += 1;
-                }
-                _ => bail!("unexpected line in patch: {row}"),
-            }
-        }
     }
     if hunks == 0 {
         bail!("no unified diff hunks found");
     }
-    let mut output = lines.join("\n");
-    if trailing || diff.contains("\n+\n") {
-        output.push('\n');
+    output.extend_from_slice(&lines[cursor..]);
+    let mut text = String::new();
+    for (index, line) in output.iter().enumerate() {
+        if line.ending.is_empty() && index + 1 != output.len() {
+            bail!("missing newline before another output line");
+        }
+        text.push_str(line.text);
+        text.push_str(line.ending);
+    }
+    Ok((text, hunks))
+}
+
+pub fn patch(cfg: &Config, path: &str, diff: &str) -> Result<Value> {
+    let target = cfg.writable(path)?;
+    let mut previous = String::new();
+    let file = fs::File::open(&target)?;
+    if !file.metadata()?.is_file() || file.metadata()?.len() > cfg.limits.max_file_bytes {
+        bail!("patch target must be a regular file within CHAT_DEVKIT_MAX_FILE_BYTES");
+    }
+    file.take(cfg.limits.max_file_bytes + 1)
+        .read_to_string(&mut previous)
+        .context("patch target must contain valid UTF-8")?;
+    if previous.len() as u64 > cfg.limits.max_file_bytes {
+        bail!("patch target exceeds CHAT_DEVKIT_MAX_FILE_BYTES");
+    }
+    let (output, hunks) = patched_text(&previous, diff)?;
+    if output.len() as u64 > cfg.limits.max_file_bytes {
+        bail!("patched file exceeds CHAT_DEVKIT_MAX_FILE_BYTES");
     }
     write_atomic(&target, output.as_bytes())?;
     Ok(
@@ -282,6 +373,7 @@ pub fn patch(cfg: &Config, path: &str, diff: &str) -> Result<Value> {
         "new_sha256":sha(output.as_bytes()),"bytes":output.len()}),
     )
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -318,8 +410,73 @@ mod tests {
         assert_eq!(x["content"], "one\ntwo");
         assert_eq!(out["created"], true);
         assert!(patch(&c, name, "@@ -1,2 +1,2 @@\n one\n-two\n+three").is_ok());
-        assert_eq!(read_text_lossy(&p).unwrap(), "one\nthree\n");
+        assert_eq!(fs::read_to_string(&p).unwrap(), "one\nthree\n");
         assert!(patch(&c, name, "@@ -1,1 +1,1 @@\n-fake\n+bad").is_err());
+    }
+
+    #[test]
+    fn unified_patch_preserves_bytes_and_handles_exact_ranges() {
+        let cases = [
+            ("-- old\n", "@@ -1 +1 @@\n--- old\n+++ new", "++ new\n"),
+            (
+                "alpha\r\nbeta\r\n",
+                "@@ -1,2 +1,2 @@\n alpha\n-beta\n+gamma",
+                "alpha\r\ngamma\r\n",
+            ),
+            ("a\r\nb\nc\r\n", "@@ -2 +2 @@\n-b\n+B", "a\r\nB\r\nc\r\n"),
+            (
+                "alpha\n",
+                "@@ -1 +1 @@\n-alpha\n+gamma\n\\ No newline at end of file",
+                "gamma",
+            ),
+            (
+                "alpha",
+                "@@ -1 +1 @@\n-alpha\n\\ No newline at end of file\n+gamma",
+                "gamma\n",
+            ),
+            ("a\nb\n", "@@ -1,0 +2 @@\n+X", "a\nX\nb\n"),
+            ("", "@@ -0,0 +1 @@\n+new", "new\n"),
+            ("a\nb\n", "@@ -1 +0,0 @@\n-a", "b\n"),
+            (
+                "a\nb\nc\n",
+                "@@ -1,0 +2 @@\n+X\n@@ -3 +4 @@\n-c\n+C",
+                "a\nX\nb\nC\n",
+            ),
+            (
+                "a\n",
+                "diff --git a/x b/x\nindex 123..456 100644\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+A",
+                "A\n",
+            ),
+        ];
+        for (old, diff, expected) in cases {
+            assert_eq!(patched_text(old, diff).unwrap().0, expected, "{diff}");
+        }
+    }
+
+    #[test]
+    fn malformed_patch_never_modifies_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = cfg(dir.path());
+        let p = dir.path().join("patch.txt");
+        let old = b"alpha\r\nbeta\r\n";
+        fs::write(&p, old).unwrap();
+        for diff in [
+            "@@ -1,2 +1,2 @@\n-alpha\n+gamma",
+            "@@ -1 +1 @@\n-alpha\n+gamma\n+extra",
+            "@@ -1 +2 @@\n-alpha\n+gamma",
+            "@@ -1 +1 @@\n-alpha\n+gamma\n--- a/other\n+++ b/other\n@@ -2 +2 @@\n-beta\n+other",
+            "@@ -1 +1 @@\n-alpha\n+gamma\n@@ -1 +1 @@\n-alpha\n+other",
+            "@@ -1 +1 @@\n-alpha\n+gamma\n\\ No newline at end of file",
+            "@@ -1 +1 @@\n-alpha\n",
+            "@@ -1 +1 @@\n\u{00e9}\n+gamma",
+            "@@ -1 +1 @@\n\n+gamma",
+        ] {
+            assert!(patch(&c, p.to_str().unwrap(), diff).is_err(), "{diff}");
+            assert_eq!(fs::read(&p).unwrap(), old);
+        }
+        fs::write(&p, b"\xff\n").unwrap();
+        assert!(patch(&c, p.to_str().unwrap(), "@@ -1 +1 @@\n-old\n+new").is_err());
+        assert_eq!(fs::read(&p).unwrap(), b"\xff\n");
     }
 
     #[test]

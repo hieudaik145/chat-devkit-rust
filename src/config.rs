@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, bail};
 use std::{
     collections::HashSet,
-    env, fs,
+    env,
     path::{Path, PathBuf},
 };
 
@@ -247,11 +247,6 @@ pub fn subprocess_path(path: &Path) -> String {
         }
     }
     value
-}
-
-pub fn read_text_lossy(path: &Path) -> Result<String> {
-    let bytes = fs::read(path)?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 #[cfg(test)]

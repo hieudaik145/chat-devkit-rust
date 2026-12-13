@@ -36,10 +36,19 @@ Assert-True ($names.Count -eq 19) "19 tools, got $($names.Count)"
 foreach ($tool in @('server_info','throughput_info','list_directory','read_file','read_files','write_file','apply_patch','find_files','search_text','git_status','git_diff','git_branch','git_snapshot','run_process','run_powershell','process_status','process_output','process_wait','kill_process')) {
     Assert-True ($tool -in $names) "tool $tool exposed"
 }
+$readOnly = @('server_info','throughput_info','list_directory','read_file','read_files','find_files','search_text','git_status','git_diff','git_branch','git_snapshot','process_status','process_output','process_wait')
+foreach ($tool in $listing.tools) {
+    $ro = $tool.name -in $readOnly
+    $world = $tool.name -in @('run_process','run_powershell')
+    $a = $tool.annotations
+    Assert-True ($null -ne $a -and $a.readOnlyHint -is [bool] -and $a.destructiveHint -is [bool] -and $a.openWorldHint -is [bool] -and $a.readOnlyHint -eq $ro -and $a.destructiveHint -eq (-not $ro) -and $a.openWorldHint -eq $world) "annotations $($tool.name)"
+}
 $info = Invoke-Tool 'server_info' @{}
 Assert-True ($info.name -eq 'chat-devkit') 'server identity'
 $git = Invoke-Tool 'git_branch' @{repo='.'}
-Assert-True ($git.branch -eq 'main') 'git current branch'
+Assert-True ($git.return_code -eq 0 -and $git.head) 'git current branch and HEAD'
+$snapshot = Invoke-Tool 'git_snapshot' @{repo='.';include_diff=$true}
+Assert-True ($snapshot.return_code -eq 0 -and $snapshot.output_truncated -is [bool] -and $snapshot.return_codes.diff -eq 0 -and $snapshot.return_codes.staged_diff -eq 0) 'snapshot command metadata'
 $found = Invoke-Tool 'search_text' @{root='.';query='Chat DevKit';pattern='*.md';limit=5}
 Assert-True (@($found.result).Count -gt 0) 'text search'
 $files = Invoke-Tool 'find_files' @{root='.';pattern='*.md';limit=5}
@@ -65,10 +74,20 @@ try {
     Assert-True $conflict 'stale SHA write rejected'
     $unchanged = Invoke-Tool 'read_file' @{path=$tempName}
     Assert-True ($unchanged.content -eq "alpha`ngamma") 'stale write left original'
+    # Regression: diff-like file content, exact hunk counts and Windows line endings.
+    $null=Invoke-Tool 'write_file' @{path=$tempName;content="-- old`r`nlast`r`n";create=$false}
+    $null=Invoke-Tool 'apply_patch' @{path=$tempName;patch="@@ -1 +1 @@`n--- old`n+++ new"}
+    Assert-True ([IO.File]::ReadAllText($temp) -ceq "++ new`r`nlast`r`n") 'patch header-like content and CRLF'
+    $rejected=$false
+    try { $null=Invoke-Tool 'apply_patch' @{path=$tempName;patch="@@ -1,2 +1,2 @@`n-++ new`n+bad"} } catch { $rejected=$true }
+    Assert-True $rejected 'incomplete hunk rejected'
+    Assert-True ([IO.File]::ReadAllText($temp) -ceq "++ new`r`nlast`r`n") 'malformed patch left bytes unchanged'
+    $null=Invoke-Tool 'apply_patch' @{path=$tempName;patch="@@ -2 +2 @@`n-last`n+end`n\ No newline at end of file"}
+    Assert-True ([IO.File]::ReadAllText($temp) -ceq "++ new`r`nend") 'patch no final newline'
     $proc = Invoke-Tool 'run_process' @{executable='git';args=@('--version');cwd='.'}
     Assert-True ([bool]$proc.task_id) 'run_process task ID'
     $end = Invoke-Tool 'process_wait' @{task_id=$proc.task_id;timeout_seconds=15;tail_lines=20}
-    Assert-True ($end.return_code -eq 0) 'process exit zero'
+    Assert-True (-not $end.running -and $end.return_code -eq 0 -and $end.output_complete -eq $true) 'process exit zero and complete drain'
     Assert-True ($end.output -like '*git version*') 'process output drained'
     $status=Invoke-Tool 'process_status' @{task_id=$proc.task_id}
     Assert-True (-not $status.running) 'process_status completed'
@@ -79,6 +98,14 @@ try {
     Assert-True ([bool]$long.task_id) 'long process started'
     $stopped=Invoke-Tool 'kill_process' @{task_id=$long.task_id}
     Assert-True (-not $stopped.running) 'kill_process stopped task'
+    # An independent descendant can inherit pipes after the direct child exits.
+    # It self-exits; DevKit must release the task without killing the descendant.
+    $parent=Invoke-Tool 'run_process' @{executable='python';args=@('-c',"import subprocess,sys;subprocess.Popen([sys.executable,'-c','import time;time.sleep(8)']);print('parent done',flush=True)");cwd='.'}
+    $finished=Invoke-Tool 'process_wait' @{task_id=$parent.task_id;timeout_seconds=4;tail_lines=20}
+    Assert-True (-not $finished.running -and $finished.return_code -eq 0 -and -not $finished.wait_timed_out) 'direct child completes despite inherited pipes'
+    Assert-True ($finished.output_complete -eq $false -and $finished.output_truncated -eq $true -and $finished.output -match 'parent done') 'incomplete drain reported'
+    $again=Invoke-Tool 'kill_process' @{task_id=$parent.task_id}
+    Assert-True (-not $again.running -and $again.return_code -eq 0) 'completed task cancellation idempotent'
     Write-Output "MCP_E2E_PASS assertions=$script:passed tools=$($names.Count) protocol=$($init.protocolVersion) port=$Url"
 } finally {
     if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force }

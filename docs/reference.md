@@ -48,6 +48,28 @@ expose `output_truncated`, `buffered_bytes` (including line-separator budget) an
 `max_output_bytes`. Oversized process lines retain their prefix; older complete
 lines are evicted first. Git retains the tail of stdout/stderr. Up to 128 process
 records are retained, with active records protected from eviction.
+`output_complete` means both streams were drained to EOF; buffered output
+can still be truncated by the configured limits. `process_wait` reports
+`running` and `wait_timed_out` independently of output completeness.
+`kill_process` targets the direct child owned by its task, not the whole
+process tree. After that child exits, pipe draining has a one-second grace
+period. Inherited pipes that remain open are closed, the task completes
+with `output_complete=false` and `output_truncated=true`, and independent
+child processes are not automatically terminated. Do not assume stopping a
+DevKit task stops every descendant or detached service.
+
+`apply_patch` accepts exact single-file unified diff hunks (optionally with
+one ordinary Git diff preamble). Hunk counts, old/new positions, context and
+newline markers must match; malformed or multi-file patches are rejected
+before any write. Unchanged lines keep their original terminators; newly
+added lines use the first existing line-ending style (LF for empty files).
+Use `\ No newline at end of file` when the affected line has no terminator.
+Patch targets must be valid UTF-8 and within the configured file byte limit.
+
+`git_branch` and `git_snapshot` return aggregate `return_code`,
+`output_truncated`, `truncated_fields` and individual `return_codes`.
+A zero exit code does not imply complete output. Read-only Git commands
+avoid optional index writes, fsmonitor and external diff/textconv drivers.
 
 Search respects ignore files and skips generated directories by default. Pass
 `include_ignored=true` to `search_text` or `find_files` to include them (`.git`
@@ -141,7 +163,7 @@ For other installed toolchains, use the same `run_process` interface:
 | `python` | `["-m","pytest"]` |
 
 Select an allowed working directory containing the project and verify each
-command's exit status via `process_wait`. Install the toolchain and add its
+command's exit status and output completeness via `process_wait`. Install the toolchain and add its
 executable to the allowlist if needed. DevKit does not automatically choose
 or fall back between build tools. For Windows `.cmd` launchers such as
 `npm.cmd`, use `run_powershell` if explicitly enabled.
@@ -153,7 +175,10 @@ Nonempty process environment settings take precedence. Without an allowed-root
 setting, the managed launcher uses the repository root. The foreground launcher
 does not load `.env`. Logs and PID records live under ignored `.runtime/`.
 Stop and restart commands verify PID, creation time and executable path before
-termination.
+termination. Setup validates the running server's tool catalog, annotations,
+permissions, executable allowlist and configurable resource limits. A reused
+binary can still be older than the checkout: check the reported revision and
+rebuild explicitly after source updates.
 
 For the MCP smoke test, start a server with the repository root
 allowed on an isolated port, then run:

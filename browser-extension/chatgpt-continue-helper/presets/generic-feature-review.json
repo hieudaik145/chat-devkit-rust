@@ -1,0 +1,32 @@
+{
+  "id": "generic-feature-review",
+  "title": "Generic Feature Review",
+  "description": "5 ordered corrective review passes for the current feature.",
+  "items": [
+    {
+      "id": "codebase-integration",
+      "title": "Codebase Integration",
+      "path": "prompts/generic-feature-review/01-codebase-integration.md"
+    },
+    {
+      "id": "architecture-ownership",
+      "title": "Architecture & Ownership",
+      "path": "prompts/generic-feature-review/02-architecture-ownership.md"
+    },
+    {
+      "id": "lifecycle-control-flow",
+      "title": "Lifecycle & Failure Paths",
+      "path": "prompts/generic-feature-review/03-lifecycle-control-flow.md"
+    },
+    {
+      "id": "domain-runtime-correctness",
+      "title": "Domain Runtime Correctness",
+      "path": "prompts/generic-feature-review/04-domain-runtime-correctness.md"
+    },
+    {
+      "id": "final-maintainer-quality",
+      "title": "Final Quality & Regression",
+      "path": "prompts/generic-feature-review/05-final-maintainer-quality.md"
+    }
+  ]
+}

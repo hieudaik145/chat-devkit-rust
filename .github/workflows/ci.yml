@@ -1,0 +1,62 @@
+name: Windows CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: |
+          rustup update stable
+          if ($LASTEXITCODE -ne 0) { throw 'Rust update failed' }
+          rustup default stable
+          if ($LASTEXITCODE -ne 0) { throw 'Rust default failed' }
+          rustup component add rustfmt clippy
+      - name: Format
+        run: cargo fmt --check
+      - name: Lint
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Unit tests
+        run: cargo test --all-targets --locked
+      - name: Continue Helper tests
+        run: node --test tests/continue-helper/core.test.cjs tests/continue-helper/worker.test.cjs
+      - name: Release build
+        run: cargo build --release --locked
+      - name: Local MCP integration
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\scripts\smoke-setup.ps1
+          .\scripts\smoke-lifecycle.ps1
+          try {
+            .\scripts\setup.ps1 -UseExistingBinary
+            .\scripts\smoke-mcp.ps1
+          } finally {
+            .\scripts\stop-all.ps1
+          }
+      - name: Prepare verified build artifact
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $binary = 'target\release\chat-devkit.exe'
+          $hash = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  chat-devkit.exe" | Set-Content -LiteralPath 'target\release\SHA256.txt' -Encoding ASCII
+      - uses: actions/upload-artifact@v6
+        with:
+          name: chat-devkit-windows-x64
+          path: |
+            target/release/chat-devkit.exe
+            target/release/SHA256.txt
+          if-no-files-found: error

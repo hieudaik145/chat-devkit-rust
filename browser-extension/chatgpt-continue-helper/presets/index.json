@@ -1,0 +1,5 @@
+{
+  "presets": [
+    "presets/generic-feature-review.json"
+  ]
+}

@@ -34,9 +34,14 @@ respective behavior.
 - File paths are canonicalized and scoped to configured roots unless bypass
   is explicitly enabled. File-write tools reject credential and Git control
   paths. Conditional SHA-256 writes and exact-context patches protect
-  against stale or partial modifications.
+  against stale or partial modifications. Single-file patch hunks validate
+  counts, positions and newline markers before the atomic replacement.
 - Search respects ignore files. File scans, outputs and operation admission
-  are bounded. The process manager tracks and cancels only its own tasks.
+  are bounded. The process manager tracks direct children and bounds post-exit
+  pipe draining; independent descendants are not implicitly killed.
+- Tool discovery includes read-only, destructive and open-world annotations.
+  These are client hints, not server-side authorization. Git summaries
+  preserve per-command errors and truncation metadata.
 - Per-tool telemetry uses bounded samples and omits arguments and payloads.
 
 ## Local runtime

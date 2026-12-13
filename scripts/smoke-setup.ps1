@@ -37,6 +37,15 @@ try {
     if (-not $second -or $first.Id -ne $second.Id -or (Get-FileHash -LiteralPath $cfg).Hash -ne $hash) {
         throw 'Repeated setup did not preserve PID/config'
     }
+    # A reused server must not report READY under different effective permissions or limits.
+    $env:CHAT_DEVKIT_EXECUTABLES='git'
+    Expect-Rejection { & $setup -EnvFile $cfg } 'executable allowlist differs'
+    Remove-Item Env:CHAT_DEVKIT_EXECUTABLES
+    $env:CHAT_DEVKIT_MAX_OUTPUT_BYTES='65536'
+    Expect-Rejection { & $setup -EnvFile $cfg } 'resource limit CHAT_DEVKIT_MAX_OUTPUT_BYTES differs'
+    Remove-Item Env:CHAT_DEVKIT_MAX_OUTPUT_BYTES
+    $unchanged = Get-DevKitManagedProcess -PidFile $p.DevKitPid
+    if (-not $unchanged -or $unchanged.Id -ne $first.Id) { throw 'Rejected setup changed the owned process' }
     $wrongPort = if ($port -eq 65535) { $port - 1 } else { $port + 1 }
     Expect-Rejection { & $setup -EnvFile $cfg -Port $wrongPort } 'conflict'
     if (-not $Workflow.Count) {
@@ -60,7 +69,7 @@ try {
     Write-Output 'DEVKIT_SETUP_SMOKE_PASS'
 } finally {
     if (Test-Path -LiteralPath $p.DevKitPid) { & (Join-Path $PSScriptRoot 'stop-all.ps1') }
-    foreach ($name in @('CHAT_DEVKIT_BYPASS_PERMISSIONS') + @($previous.Keys)) {
+    foreach ($name in @('CHAT_DEVKIT_BYPASS_PERMISSIONS','CHAT_DEVKIT_EXECUTABLES','CHAT_DEVKIT_MAX_OUTPUT_BYTES') + @($previous.Keys)) {
         [Environment]::SetEnvironmentVariable($name,$previous[$name],'Process')
     }
     Remove-Item -LiteralPath $dir -Recurse -Force

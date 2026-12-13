@@ -68,7 +68,10 @@ SKILL.md as project instructions where supported.
 In a Chat conversation, select your Chat DevKit plugin and invoke the desired
 workflow. The instruction packages do not supply a second MCP connection;
 they direct ChatGPT to call tools on your existing DevKit server.
-No account-specific App ID or hosted endpoint is included.
+No account-specific App ID or hosted endpoint is included. These source
+packages are not preinstalled ChatGPT plugins: use the client-supported
+skill import or project-instructions route. After updating the DevKit
+server, refresh its custom MCP connection before using the skills.
 
 ### Other MCP clients (optional)
 

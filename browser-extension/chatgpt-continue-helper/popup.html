@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Continue Helper Standalone</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main class="panel">
+    <div class="header">
+      <div>
+        <h1>Continue Helper</h1>
+        <p>Choose exactly which ChatGPT tabs automation may touch.</p>
+      </div>
+      <span id="status" class="status">OFF</span>
+    </div>
+
+    <section class="card" aria-labelledby="global-title">
+      <div class="section-label" id="global-title">Global controls</div>
+
+      <label class="toggle-row borderless" for="enabled">
+        <span>
+          <strong>Auto Monitor &amp; Send</strong>
+          <small>Master switch for monitoring, sending, and selected-tab refresh automation.</small>
+        </span>
+        <span class="switch">
+          <input id="enabled" type="checkbox" role="switch" aria-label="Auto Monitor and Send">
+          <span class="slider" aria-hidden="true"></span>
+        </span>
+      </label>
+
+      <label class="toggle-row divided" for="silent-monitor">
+        <span>
+          <strong>Silent Monitor</strong>
+          <small>Keep auto-monitor/send in the background without switching tabs or focusing Chrome.</small>
+        </span>
+        <span class="switch">
+          <input id="silent-monitor" type="checkbox" role="switch" aria-label="Silent Monitor">
+          <span class="slider" aria-hidden="true"></span>
+        </span>
+      </label>
+
+      <label class="toggle-row divided" for="auto-refresh-enabled">
+        <span>
+          <strong>Auto Refresh</strong>
+          <small>Refresh selected idle tabs on interval; Silent Monitor reloads only background tabs with a verified safe composer and visible load error.</small>
+        </span>
+        <span class="switch">
+          <input id="auto-refresh-enabled" type="checkbox" role="switch" aria-label="Auto Refresh">
+          <span class="slider" aria-hidden="true"></span>
+        </span>
+      </label>
+
+      <label class="interval-row" for="auto-refresh-minutes">
+        <span>
+          <strong>Refresh every</strong>
+          <small>Refresh interval normally; health-check interval while Silent Monitor is enabled.</small>
+        </span>
+        <span class="number-field">
+          <input id="auto-refresh-minutes" type="number" min="1" max="120" step="1" inputmode="numeric">
+          <span>min</span>
+        </span>
+      </label>
+
+      <label class="interval-row" for="max-auto-continues">
+        <span>
+          <strong>Max continues</strong>
+          <small>Maximum continuation sends per conversation before loop protection pauses them.</small>
+        </span>
+        <span class="number-field">
+          <input id="max-auto-continues" type="number" min="1" max="50" step="1" inputmode="numeric">
+          <span>turns</span>
+        </span>
+      </label>
+      <label class="toggle-row divided" for="capture-recent">
+        <span><strong>Recent context cache</strong><small>Opt in to local storage of up to five completed exchanges per open ChatGPT conversation, even when Monitor is off.</small></span>
+        <span class="switch"><input id="capture-recent" type="checkbox" role="switch"><span class="slider" aria-hidden="true"></span></span>
+      </label>
+      <div class="live-actions"><button id="clear-recent" type="button">Clear cached context</button></div>
+      <label class="toggle-row divided" for="diagnostics-enabled">
+        <span><strong>Persistent diagnostics</strong><small id="diagnostic-log-detail">Optional local JSONL logging.</small><small id="diagnostic-log-path"></small></span>
+        <span class="switch"><input id="diagnostics-enabled" type="checkbox" role="switch"><span class="slider" aria-hidden="true"></span></span>
+      </label>
+      <div class="live-actions"><button id="diagnostics-check" type="button">Check log host</button></div>
+    </section>
+
+    <section class="card current-tab-card" aria-labelledby="current-tab-title">
+      <div class="section-head">
+        <div>
+          <div class="section-label" id="current-tab-title">Current tab</div>
+          <div id="current-tab-name" class="tab-name">Checking active tab…</div>
+        </div>
+        <span id="tab-state-badge" class="tab-badge off">OFF</span>
+      </div>
+
+      <div id="live-activity" class="live-activity" aria-live="polite">
+        <div class="live-activity-head">
+          <span id="live-status-badge" class="live-status-badge checking">CHECKING</span>
+          <span id="live-checked-at" class="live-checked-at">Waiting for live check…</span>
+        </div>
+        <div id="live-status-detail" class="live-status-detail">
+          Quietly checking the ChatGPT renderer without focusing the tab.
+        </div>
+        <div class="live-metrics">
+          <div><span>Renderer</span><strong id="live-renderer">—</strong></div>
+          <div><span>Lifecycle</span><strong id="live-lifecycle">—</strong></div>
+          <div><span>Probe</span><strong id="live-probe">—</strong></div>
+          <div><span>Goal</span><strong id="live-goal">—</strong></div>
+          <div><span>Queue</span><strong id="live-queue">—</strong></div>
+          <div><span>Next watchdog</span><strong id="live-watchdog">—</strong></div>
+          <div><span>Next refresh</span><strong id="live-refresh">—</strong></div>
+        </div>
+        <div class="live-actions">
+          <button id="manual-wake-check" type="button">Wake &amp; check</button>
+          <button id="manual-refresh-now" type="button">Refresh now</button>
+          <button id="manual-continue-now" type="button">Continue now</button>
+          <button id="manual-queue-continuation" type="button">Queue continue</button>
+          <button id="manual-handoff-new-chat" class="wide" type="button">Handoff to new chat</button>
+          <button id="open-tab-monitor" class="wide" type="button">Open tab monitor</button>
+        </div>
+        <div id="recent-count" class="queue-note">0 completed exchanges cached</div>
+        <div class="live-actions"><button id="resolve-held" class="wide" type="button" hidden>Pause unresolved send or handoff</button></div>
+        <div id="manual-action-status" class="manual-action-status">Manual actions use the same draft, attachment, generation, and queue guards.</div>
+      </div>
+
+      <label class="toggle-row borderless" for="monitor-this-tab">
+        <span>
+          <strong>Monitor this tab</strong>
+          <small>Allow detector, watchdog wake, and auto-send on this ChatGPT tab.</small>
+        </span>
+        <span class="switch">
+          <input id="monitor-this-tab" type="checkbox" role="switch" aria-label="Monitor this tab">
+          <span class="slider" aria-hidden="true"></span>
+        </span>
+      </label>
+
+      <label class="toggle-row divided" for="refresh-this-tab">
+        <span>
+          <strong>Auto Refresh this tab</strong>
+          <small>Use the configured refresh interval, or Silent health-check interval when Silent Monitor is on.</small>
+        </span>
+        <span class="switch">
+          <input id="refresh-this-tab" type="checkbox" role="switch" aria-label="Auto Refresh this tab">
+          <span class="slider" aria-hidden="true"></span>
+        </span>
+      </label>
+    </section>
+    <section class="card goal-card" aria-labelledby="goal-title">
+      <div class="section-head">
+        <div>
+          <div class="section-label" id="goal-title">Goal gate</div>
+          <div id="goal-context" class="tab-name">Current ChatGPT tab</div>
+        </div>
+        <span id="goal-state-badge" class="tab-badge off">UNSET</span>
+      </div>
+
+      <div class="goal-compose">
+        <textarea id="goal-prompt" rows="5" placeholder="Define the full goal that must be re-checked before READY_FOR_RUNTIME_TEST is accepted"></textarea>
+        <div class="goal-actions">
+          <button id="goal-save" type="button">Save goal</button>
+          <button id="goal-clear" type="button">Clear</button>
+        </div>
+      </div>
+      <p id="goal-note" class="queue-note">When READY is reported, the helper sends this goal back for a full completion review. READY is accepted only when that review also returns READY.</p>
+      <details class="goal-trace-panel" open>
+        <summary>Goal Gate trace</summary>
+        <pre id="goal-trace">No Goal Gate events yet.</pre>
+      </details>
+    </section>
+
+
+    <section class="card queue-card" aria-labelledby="queue-title">
+      <div class="section-head">
+        <div>
+          <div class="section-label" id="queue-title">Prompt queue</div>
+          <div id="queue-context" class="tab-name">Current conversation</div>
+        </div>
+        <span id="queue-count" class="tab-badge off">0 queued</span>
+      </div>
+
+      <div class="queue-compose">
+        <textarea id="queue-new-prompt" rows="3" placeholder="Add the next prompt for this conversation"></textarea>
+        <button id="queue-add" type="button">Add prompt</button>
+      </div>
+
+      <details id="queue-presets" class="queue-presets">
+        <summary>Quick add prompt packs</summary>
+        <div id="queue-preset-list" class="queue-preset-list"></div>
+      </details>
+      <div id="queue-list" class="queue-list"></div>
+      <p id="queue-empty" class="queue-empty">No queued prompts for this conversation.</p>
+      <p class="queue-note">When this monitored tab reports READY_FOR_RUNTIME_TEST, the first prompt is sent automatically.</p>
+    </section>
+
+    <div class="tab-summary-row">
+      <span id="tab-summary">0 ChatGPT tabs selected</span>
+      <div class="button-group">
+        <button id="monitor-all" type="button">Monitor all</button>
+        <button id="monitor-none" type="button">Monitor none</button>
+      </div>
+    </div>
+
+    <p id="hint" class="hint">Tabs are opt-in. Changing to another conversation requires a new selection.</p>
+  </main>
+  <script src="core.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
