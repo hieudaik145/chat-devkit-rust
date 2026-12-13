@@ -1,8 +1,46 @@
 # Chat DevKit Rust
 
-A standalone native Rust MCP development toolkit: files, search, Git, processes,
-and build/test operations. Optional browser and desktop skills
-reuse the same 19 MCP tools, without extra MCP servers.
+**Use ChatGPT Web as a coding agent for your own Windows development machine.**
+
+Chat DevKit is an open-source Rust MCP server designed to connect to ChatGPT
+as a custom MCP plugin. In a normal Chat conversation, ChatGPT can inspect
+your actual repositories, edit source code, run terminal commands, debug
+issues, build and test projects, review changes, and perform Git operations
+with your authorization.
+
+The goal is a Codex-like, end-to-end coding workflow inside ChatGPT Web,
+using your local files and installed toolchains rather than a separate
+cloud checkout or manual copy/paste.
+
+```text
+ChatGPT Web (Chat mode)
+    -> Your private Chat DevKit MCP plugin
+    -> Secure MCP Tunnel (or authenticated remote connection)
+    -> Chat DevKit Rust on your Windows PC
+    -> Local repositories, Git, terminal, build/test tools
+    -> Optional browser and desktop CLI workflows
+```
+
+ChatGPT provides the reasoning and decides the next development action;
+DevKit provides the actual tools and execution results. It is not a
+replacement model, a bundled Codex runtime, an IDE, or a CI/CD service.
+It supports other compatible MCP clients as well, but ChatGPT Web is the
+primary intended workflow.
+
+## What you can do in ChatGPT
+
+| Coding lifecycle | Example capability |
+| --- | --- |
+| Understand and plan | Explore repositories, search symbols, inspect Git history and current changes. |
+| Implement and fix | Read and edit real local files; apply targeted patches. |
+| Debug and validate | Reproduce problems, inspect logs, run builds and tests using your existing toolchains. |
+| Review | Inspect diffs and test output, identify regressions, refine the implementation. |
+| Git and delivery | Create commits, manage branches or push changes using Git commands when authorized. |
+| UI testing (optional) | Use the Browser/Desktop skills to inspect and verify running applications. |
+
+DevKit is language-agnostic: Rust, .NET, Python, Node.js and other
+installed toolchains run through the same process tools. Project-specific
+build, test and release decisions remain with you and the coding agent.
 
 ## Key features
 
@@ -38,11 +76,18 @@ later; Windows x64 MSVC tested), Visual Studio C++ Build Tools/Windows SDK,
 and Windows PowerShell 5.1 or later. No Python, Node.js or .NET is required
 to build the core server.
 
-From PowerShell in the cloned repository:
+From Windows PowerShell:
 
 ```powershell
-.\scripts\setup.ps1
+git clone https://github.com/hieudaik145/chat-devkit-rust.git
+cd chat-devkit-rust
+.\scripts\setup.ps1 -AllowedRoots 'D:\projects'
 ```
+
+Replace `D:\projects` with your existing development directory (or a
+specific repository). Omit `-AllowedRoots` only if you want the DevKit
+repository itself to be the allowed root. Add `-EnablePowerShell` only if
+you deliberately need trusted PowerShell execution.
 
 Setup creates an ignored `.env` if absent, builds the locked Rust release
 using Cargo's build cache, starts the local server, and verifies MCP tool
@@ -69,37 +114,101 @@ If Windows blocks the trusted script, inspect its source, then use
 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1`
 for that invocation only, not a machine-wide policy change.
 
-## Connect your AI client
+## Connect ChatGPT Web (primary use case)
+
+After local setup, DevKit listens on a private loopback endpoint:
 
 | Setting | Value |
 | --- | --- |
 | Transport | Streamable HTTP |
-| MCP URL | `http://127.0.0.1:8776/mcp` |
+| Local MCP URL | `http://127.0.0.1:8776/mcp` |
 | Health | `http://127.0.0.1:8776/healthz` |
 
-Use the actual URL printed by setup. Register it in a compatible local MCP
-client, then call `server_info` to check allowed roots and permissions.
-Try: **"Use Chat DevKit to list files in my allowed root."**
+Use the actual endpoint printed by setup if you changed the port.
 
-For a locally running Codex CLI, register the server once:
+### 1. Connect the private server to ChatGPT
+
+ChatGPT Web cannot call your PC's loopback address directly.
+The recommended connection is OpenAI's
+[Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels),
+where available. Configure the official tunnel client on your machine to
+forward to your local MCP URL. Create a tunnel in your own OpenAI Platform
+organization, associate it with the intended ChatGPT workspace, and
+follow the official client setup and readiness checks. Keep both DevKit
+and the tunnel client running while using ChatGPT.
+
+Alternatively, use your own authenticated HTTPS MCP endpoint that securely
+forwards to DevKit. Do not expose the unauthenticated DevKit server
+directly on a public URL or open an inbound port for it.
+
+The server, setup scripts and optional workflow skills are included here.
+Tunnel credentials, account connections, hosted infrastructure and a
+preinstalled ChatGPT plugin are not included.
+
+### 2. Create your own custom MCP plugin
+
+In ChatGPT Web, with an account/workspace permitted to create and use
+custom MCP plugins:
+
+1. Open **Plugins**, choose **+**, then **Add custom MCP server**.
+2. Name the connection `Chat DevKit`.
+3. Select **Tunnel** and choose your own configured tunnel, or enter your
+   authenticated remote MCP URL. Configure authentication for your connection.
+4. Review the elevated-risk warning and create the plugin only if you
+   understand and trust the server and its access.
+5. Install the plugin in your account or authorized workspace.
+
+See the current [OpenAI custom MCP setup guide](https://developers.openai.com/api/docs/guides/custom-mcp-server)
+and [account/workspace requirements](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt).
+Account availability, tool permissions and confirmation behavior depend on
+the client and workspace policy.
+
+### 3. Start coding in Chat mode
+
+Open a normal ChatGPT conversation (not Deep Research), type `@` and select
+your installed Chat DevKit plugin. Start with a read-only check:
+
+> Use Chat DevKit's server_info to verify the allowed roots, then list my
+> project directory and inspect its Git status. Do not modify anything yet.
+
+Confirm the actual tool results refer to your intended Windows workspace.
+Then use a development prompt such as:
+
+> Use Chat DevKit to investigate the bug in this repository. Inspect the
+> source and reproduce the problem, make the smallest correct fix, run
+> the relevant tests, review the Git diff and report the actual results.
+> Do not commit, push or deploy unless I ask.
+
+ChatGPT can call the tools repeatedly within a conversation to carry out
+this lifecycle. No Codex installation is required. Tool availability,
+model behavior, confirmations and conversation limits still apply; this is
+not a guarantee of identical capabilities or autonomous operation to Codex.
+
+### Security and connection boundaries
+
+The local MCP endpoint has no built-in authentication. Connect only
+trusted clients and restrict the tunnel or authenticated remote endpoint
+to authorized users. Root and executable checks are application-level
+controls, not an OS sandbox. PowerShell and bypass are off by default;
+enabling shell permits commands with the permissions of the Windows
+account running DevKit. Tool inputs and results travel to the AI client;
+do not use it on data that you are not authorized to share.
+
+Public GitHub source does not mean your personal development machine is a
+public MCP service. Each user creates their own private connection.
+
+### Other MCP clients (optional)
+
+A compatible local MCP client can connect directly to the Streamable HTTP
+loopback URL without a remote tunnel. For example, in a local Codex CLI:
 
 ```powershell
 codex mcp add chat-devkit --url http://127.0.0.1:8776/mcp
 codex mcp list
 ```
 
-Substitute your configured port. See the [official client setup reference](https://developers.openai.com/learn/docs-mcp) for other MCP clients.
-
-ChatGPT Web or another cloud client cannot access your PC's loopback address
-directly. Configure your own authenticated HTTPS transport and register its
-endpoint with your client. A hosted tunnel or cloud app registration is not
-included.
-
-**Security:** this MCP endpoint has no built-in authentication. Never expose
-it directly to the internet or untrusted networks. Allow only trusted clients.
-Root and executable checks are application-level controls, not an OS sandbox.
-PowerShell and bypass are off by default. Enabling shell permits commands
-with the permissions of the Windows account running DevKit.
+Use your configured port. Call `server_info` to verify the connection.
+This is an alternative client, not a prerequisite for ChatGPT Web.
 
 ## Browser and desktop automation (optional)
 
@@ -144,7 +253,7 @@ Logs: `.runtime/logs/`.
 | PowerShell disabled | Set `CHAT_DEVKIT_ENABLE_POWERSHELL=true` in `.env` only for trusted use, clear overrides, restart. |
 | Running server has old settings | Stop/restart the owned server; check `server_info`. |
 | Startup/health failure | Run `doctor.ps1` and inspect `.runtime/logs/devkit.stderr.log`. |
-| Local checks pass but cloud client fails | Check remote transport/authentication; call `server_info` from that client. |
+| Local checks pass but ChatGPT cannot call tools | Check the tunnel client is ready and linked to the intended workspace (or verify your authenticated HTTPS connection), plugin installation and permissions. Call `server_info` from ChatGPT. |
 
 ## Development and reference
 

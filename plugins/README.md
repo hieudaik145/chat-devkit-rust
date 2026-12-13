@@ -57,23 +57,26 @@ your client's actual DevKit connection.
 | [agent-browser-workflow](agent-browser-workflow/README.md) | [SKILL.md](agent-browser-workflow/skills/agent-browser-devkit/SKILL.md) |
 | [agent-desktop-workflow](agent-desktop-workflow/README.md) | [SKILL.md](agent-desktop-workflow/skills/agent-desktop-devkit/SKILL.md) |
 
-Import the selected package directory using your client's supported portable
-plugin installation flow, or import the indicated skill folder into a client
-that supports standalone skills. If a client accepts only project instructions,
-use the skill as project instructions alongside your MCP connection.
+### ChatGPT Web (primary workflow)
 
-For local Codex, a simple installation without a plugin marketplace is to
-copy the selected skill directory (not just its manifest) to
-`$HOME/.agents/skills/` for user-wide use, or to `.agents/skills/` in the
-target project. Do not overwrite an existing skill without reviewing it.
-Start a new session after installation. See the
-[official skill location reference](https://developers.openai.com/api/reference/cli).
+First create and install your own Chat DevKit custom MCP plugin using
+the [ChatGPT Web connection guide](../README.md#connect-chatgpt-web-primary-use-case).
+Then load the selected Browser/Desktop workflow instructions through a
+supported ChatGPT skill/plugin installation flow, or use the corresponding
+SKILL.md as project instructions where supported.
 
-For ChatGPT Web, separately [register your own authenticated remote MCP
-integration](https://developers.openai.com/api/docs/guides/custom-mcp-server),
-then load these instructions using a supported skill/plugin installation flow. Source folders do not register a cloud plugin. No fixed
-App ID or hosted endpoint is included; installation depends on your client
-and available account features.
+In a Chat conversation, select your Chat DevKit plugin and invoke the desired
+workflow. The instruction packages do not supply a second MCP connection;
+they direct ChatGPT to call tools on your existing DevKit server.
+No account-specific App ID or hosted endpoint is included.
+
+### Other MCP clients (optional)
+
+Use your client's supported portable plugin or standalone skill installation
+flow. For local Codex, copy the selected skill directory to
+`$HOME/.agents/skills/` for user-wide use, or `.agents/skills/` in the target
+project. Do not overwrite an existing skill without reviewing it. Start a
+new session after installation.
 
 ## 4. First test in the target client
 
