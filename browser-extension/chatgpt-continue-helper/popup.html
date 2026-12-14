@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Continue Helper Standalone</title>
   <link rel="stylesheet" href="popup.css">
+  <link rel="stylesheet" href="continue-prompt.css">
 </head>
 <body>
   <main class="panel">
@@ -135,6 +136,7 @@
         </span>
       </label>
 
+      <div id="continue-prompt-editor" class="continue-prompt-container" hidden></div>
       <label class="toggle-row divided" for="refresh-this-tab">
         <span>
           <strong>Auto Refresh this tab</strong>
@@ -204,6 +206,7 @@
     <p id="hint" class="hint">Tabs are opt-in. Changing to another conversation requires a new selection.</p>
   </main>
   <script src="core.js"></script>
+  <script src="continue-prompt-ui.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

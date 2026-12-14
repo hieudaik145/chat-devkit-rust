@@ -39,6 +39,7 @@ function render(view){
   inputValue("auto-refresh-minutes",cfg.refreshMinutes);inputValue("max-auto-continues",cfg.maxContinues);
   checked("capture-recent",cfg.captureRecent);checked("diagnostics-enabled",cfg.diagnostics);
   checked("monitor-this-tab",view.binding.monitor);checked("refresh-this-tab",view.binding.refresh);
+  mountContinuePromptEditor($("continue-prompt-editor"),view.tab,view.route?.key,view.binding);
   badge("status",cfg.enabled?"ON":"OFF");
   badge("tab-state-badge",view.binding.monitor?"ON":"OFF");
   label("current-tab-name",view.tab?.title||"Select a supported ChatGPT tab");

@@ -96,3 +96,38 @@ test("bounded fallback never silently cuts a message; manual summary has unique 
   assert.equal(C.finalHandoff("summary\nCONTINUE_HELPER_HANDOFF_READY:a","b"),"");
   assert.equal(C.finalHandoff("summary\nCONTINUE_HELPER_HANDOFF_READY:a","a"),"summary");
 });
+
+test("custom prompt applies only to normal continuation, with Unicode and safe defaults",()=>{
+  const t=C.emptyThread(),text="  Ti\u1ebfp t\u1ee5c\n\u4e0b\u4e00\u6b65  ";
+  const binding={useCustomContinuePrompt:true,customContinuePrompt:text};
+  const next=probe({status:C.STATUS.CONTINUE});
+  assert.equal(C.plan(t,next,cfg,"",binding).text,text.trim());
+  assert.equal(C.plan(t,probe(),cfg,"continue",binding).text,text.trim());
+  assert.equal(C.plan(t,probe({transientError:true,errorAfterUser:true}),cfg,"",binding).text,text.trim());
+  for(const other of [{},{...binding,useCustomContinuePrompt:false},{...binding,customContinuePrompt:" \n "},{...binding,customContinuePrompt:123}]){
+    assert.equal(C.plan(t,next,cfg,"",other).text,C.CONTINUATION);
+  }
+  assert.equal(C.plan(t,probe({status:C.STATUS.BLOCKED}),cfg,"",binding),null);
+  assert.equal(C.plan(t,probe({deliveryAmbiguous:true}),cfg,"continue",binding),null);
+  t.queue=[{id:"q",text:"queue item"}];t.goal="check goal";
+  assert.match(C.plan(t,probe({status:C.STATUS.READY}),cfg,"",binding).text,/check goal/);
+  t.goalReviewed=true;
+  assert.equal(C.plan(t,probe({status:C.STATUS.READY}),cfg,"",binding).text,"queue item");
+});
+test("assistant-only limit is an exact notice and uses a non-native migration trigger",()=>{
+  const notice="You've reached the maximum length for this conversation, but you can keep talking by starting a new chat.";
+  assert.equal(C.unverifiedLimit(notice),true);
+  assert.equal(C.unverifiedLimit(notice.replace("'","\u2019")),true);
+  assert.equal(C.unverifiedLimit("Conversation has reached its maximum length."),true);
+  for(const other of ["The error was: "+notice,'"' +notice+'"',"Usage limit reached","Rate limit reached","We can test conversation length limit by using a prompt."]){
+    assert.equal(C.unverifiedLimit(other),false);
+  }
+  const t=C.emptyThread();
+  assert.equal(C.plan(t,probe({unverifiedLimit:true}),cfg).trigger,"unverified");
+  assert.equal(C.plan(t,probe({unverifiedLimit:true,nativeLimit:true,composer:false}),cfg).trigger,"native");
+  for(const patch of [{draft:true},{attachment:true},{generating:true},{blocked:true},{deliveryAmbiguous:true},{composer:false}]){
+    assert.equal(C.plan(t,probe({unverifiedLimit:true,...patch}),cfg),null);
+  }
+  t.lastAction="turn1";
+  assert.equal(C.plan(t,probe({unverifiedLimit:true}),cfg),null);
+});

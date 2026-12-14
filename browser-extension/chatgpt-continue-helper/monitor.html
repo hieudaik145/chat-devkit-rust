@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Continue Helper Standalone — Tab Monitor</title>
   <link rel="stylesheet" href="monitor.css">
+  <link rel="stylesheet" href="continue-prompt.css">
 </head>
 <body>
   <main class="shell">
@@ -37,7 +38,13 @@
     <section id="tab-list" class="tab-list" aria-live="polite"></section>
     <p id="empty-state" class="empty-state" hidden>No ChatGPT tabs are open in Chrome.</p>
   </main>
+  <dialog id="continue-prompt-dialog" class="continue-prompt-dialog">
+    <h2 id="continue-prompt-title">Continue prompt</h2>
+    <div id="continue-prompt-editor" class="continue-prompt-container"></div>
+    <form method="dialog"><button type="submit">Close</button></form>
+  </dialog>
   <script src="core.js"></script>
+  <script src="continue-prompt-ui.js"></script>
   <script src="monitor.js"></script>
 </body>
 </html>

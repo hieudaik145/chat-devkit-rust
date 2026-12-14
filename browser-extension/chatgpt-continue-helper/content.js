@@ -98,9 +98,10 @@
     const last = rows.at(-1);
     const latestUser = user ? {id:user.id,hash:await hash(user.text)} : null;
     const latestAssistant = assistant ? {id:assistant.id,hash:await hash(assistant.text)} : null;
-    // Length exhaustion must come from the application's error surface, not
-    // ordinary assistant prose describing migration or quoting an error.
+    // Native exhaustion is distinct from an assistant-only simulated notice.
     const limitAlert = state.alerts.find(el=>C.nativeLimit(textOf(el)));
+    const assistantLimit = !limitAlert && !state.generating && last === assistant &&
+      assistant && C.unverifiedLimit(assistant.text);
     const errorAlert = state.alerts.find(el=>C.transientError(textOf(el)));
     const assistantError = assistant && last === assistant && C.transientError(assistant.text) ? assistant.el : null;
     const error = errorAlert || assistantError;
@@ -116,7 +117,7 @@
     const out = {
       ok:true,path:route.path,key:route.key,composer:enabled(now.editor),generating:now.generating,
       draft:now.draft,attachment:now.attachment,blocked:now.blocked,
-      nativeLimit:Boolean(limitAlert),transientError:Boolean(error),deliveryAmbiguous:Boolean(error && /message delivery timed out/i.test(textOf(error))),errorAfterUser,status,
+      nativeLimit:Boolean(limitAlert),unverifiedLimit:Boolean(assistantLimit),transientError:Boolean(error),deliveryAmbiguous:Boolean(error && /message delivery timed out/i.test(textOf(error))),errorAfterUser,status,
       fingerprint,latestUser,latestAssistant,userCount:rows.filter(r=>r.role==="user").length,
       assistantCount:rows.filter(r=>r.role==="assistant").length,lastRole:last?.role || "",
       loadError:state.alerts.some(el=>/^(?:unable to load conversation|conversation not found|something went wrong)[.!]?$/i.test(textOf(el)))

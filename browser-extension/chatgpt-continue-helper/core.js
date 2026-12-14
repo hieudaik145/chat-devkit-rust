@@ -48,6 +48,17 @@
     return null;
   }
   const same = (a,b) => Boolean(a && b && a.key === b.key);
+  function continuePromptSettings(binding = {}) {
+    const text = binding?.customContinuePrompt;
+    return {
+      useCustomContinuePrompt: binding?.useCustomContinuePrompt === true,
+      customContinuePrompt: typeof text === "string" && text.length <= MAX_PROMPT_CHARS ? text : ""
+    };
+  }
+  function continuePrompt(binding) {
+    const saved = continuePromptSettings(binding);
+    return saved.useCustomContinuePrompt && saved.customContinuePrompt.trim() || CONTINUATION;
+  }
   function bindingMatches(binding, current) {
     return Boolean(binding && current && binding.key === current.key);
   }
@@ -70,6 +81,9 @@
     return m[1];
   }
   const nativeLimit = text => /(?:maximum length for this conversation|conversation (?:has )?reached (?:its|the) maximum length|conversation is too long|conversation length limit|conversation has reached its limit)/i.test(String(text || ""));
+  // Assistant-only simulation is deliberately stricter than a native alert:
+  // accept a standalone known notice, not arbitrary prose quoting its words.
+  const unverifiedLimit = text => /^(?:(?:you(?:'|\u2019)ve|you have) reached the maximum length for this conversation(?:, but you can keep talking by starting a new chat)?|(?:this )?conversation (?:has )?reached (?:its|the) maximum length|(?:this )?conversation is too long|conversation length limit|(?:this )?conversation has reached its limit)[.!]?$/i.test(String(text || "").replace(/\s+/g," ").trim());
   const transientError = text => /^(?:unable to display this message due to an error|message delivery timed out(?:\. please try again)?|connection interrupted(?:\. waiting for the complete answer)?|error in message stream|a network error occurred(?:\. please check your connection and try again)?|resume stream unavailable)[.!]?(?:\s+retry)?$/i.test(String(text || "").trim());
   const restriction = text => /(?:rate limit|usage limit|message limit|quota|too many requests|try again (?:later|in \d)|upgrade (?:your|to)|sign in|log in|captcha|verify you are human|permission required|approval required|confirmation required|allow this action|approve this action)/i.test(String(text || ""));
   function safeComposer(probe) {
@@ -153,7 +167,7 @@
   function emptyThread() {
     return { queue: [], consumed: [], goal: "", goalReviewed: false, goalTrace: [], count: 0, lastAction: "", pending: null, migration: null };
   }
-  function plan(thread, probe, config, manual = "") {
+  function plan(thread, probe, config, manual = "", binding = {}) {
     if (!config.enabled || !probe?.ok || thread.pending || thread.migration || probe.generating || probe.blocked) return null;
     if (manual === "handoff") return !probe.deliveryAmbiguous && !probe.draft && !probe.attachment && (safeComposer(probe) || probe.nativeLimit) ? {kind:"migration", trigger:probe.nativeLimit?"native":"manual"} : null;
     if (probe.nativeLimit) {
@@ -161,6 +175,7 @@
     }
     if (probe.deliveryAmbiguous) return null;
     if (!safeComposer(probe) || !probe.fingerprint || thread.lastAction === probe.fingerprint) return null;
+    if (probe.unverifiedLimit) return {kind:"migration", trigger:"unverified", signal:probe.fingerprint};
     if (probe.status === STATUS.BLOCKED) return null;
     if (probe.status === STATUS.READY && thread.goal && !thread.goalReviewed) {
       return {kind:"goal", text:"Review completion against this user-defined goal. Verify the actual evidence and remaining work; do not treat missing evidence as success.\n\n" + thread.goal + "\n\n" + CONTINUATION};
@@ -172,7 +187,7 @@
     if (thread.count >= config.maxContinues) return null;
     if (manual === "continue" || probe.status === STATUS.CONTINUE ||
         (probe.transientError && probe.latestUser?.hash && probe.errorAfterUser && probe.status !== STATUS.READY)) {
-      return {kind:"continue", text:CONTINUATION};
+      return {kind:"continue", text:continuePrompt(binding)};
     }
     return null;
   }
@@ -193,7 +208,7 @@
     }
     return true;
   }
-  const api = { PREFIX, DEFAULTS, STATUS, CONTINUATION, MAX_PROMPT_CHARS, MAX_QUEUE, settings, route, same, bindingMatches, bindingNext, finalStatus, nativeLimit, transientError, restriction, safeComposer, finalHandoff, handoffRequest, recentPairs, mergeRecent, fallbackHandoff, delivered, emptyThread, plan, commitDelivery };
+  const api = { PREFIX, DEFAULTS, STATUS, CONTINUATION, MAX_PROMPT_CHARS, MAX_QUEUE, settings, route, same, bindingMatches, bindingNext, continuePromptSettings, continuePrompt, finalStatus, nativeLimit, unverifiedLimit, transientError, restriction, safeComposer, finalHandoff, handoffRequest, recentPairs, mergeRecent, fallbackHandoff, delivered, emptyThread, plan, commitDelivery };
   globalThis.ContinueCore = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })();

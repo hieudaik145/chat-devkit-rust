@@ -48,7 +48,7 @@ build, test and release decisions remain with you and the coding agent.
 - Scoped filesystem access, allowlisted executables and opt-in PowerShell.
 - Run project-specific build and test commands through managed processes.
 - Optional browser and Windows desktop workflows using the same MCP connection.
-- Optional [Continue Helper Standalone](browser-extension/chatgpt-continue-helper/README.md) browser extension for selected ChatGPT conversations: guarded continuation, prompt queue, goal review and handoff after a native conversation-length error. No additional MCP tools or server required.
+- Optional [Continue Helper Standalone](browser-extension/chatgpt-continue-helper/README.md) browser extension for selected ChatGPT conversations: guarded continuation with per-tab custom prompts, prompt queue, goal review and conversation handoff (native length errors or simulated limit notices). No additional MCP tools or server required.
 
 ## Available MCP tools (19)
 

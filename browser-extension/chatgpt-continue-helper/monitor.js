@@ -3,7 +3,14 @@ const P=ContinueCore.PREFIX;
 const $=id=>document.getElementById(id);
 const call=(command,args={})=>chrome.runtime.sendMessage({type:P+"ui",command,args});
 const make=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;};
-let busy=false;
+let busy=false,promptTarget=null;
+function openPrompt(view){
+  promptTarget={id:view.tab.id,key:view.route.key};
+  $("continue-prompt-title").textContent=view.tab.title;
+  mountContinuePromptEditor($("continue-prompt-editor"),view.tab,view.route.key,view.binding);
+  $("continue-prompt-dialog").showModal();
+}
+$("continue-prompt-dialog").addEventListener("close",()=>{promptTarget=null;});
 async function act(command,args={}){
   if(busy)return;
   busy=true;
@@ -28,6 +35,7 @@ function card(view){
   for(const [title,command,off] of [["Focus","focus",false],["Wake & check","wake",disabled],["Refresh now","refresh",disabled||view.pending||view.migration],["Continue now","continue",disabled||view.pending||view.migration],["Queue continue","queue-continue",!route.id||view.migration],["Handoff","handoff",disabled||view.pending||view.migration]]){
     actions.append(button(title,()=>act(command,{tabId:id,routeKey:route.key}),off));
   }
+  actions.append(button("Continue prompt...",()=>openPrompt(view)));
   if(view.pending||view.migration)actions.append(button("Pause unresolved action",()=>{if(confirm("Pause without replaying this action?"))void act("resolve-held",{tabId:id,routeKey:route.key});}));
   el.append(actions);return el;
 }
@@ -43,6 +51,11 @@ async function refresh(){
     $("summary-attention").textContent=items.filter(v=>["NEEDS_ATTENTION","MANUAL_CHECK","NOT_RESPONDING"].includes(v.live.state)).length;
     $("summary-checked").textContent=new Date().toLocaleTimeString();
     $("empty-state").hidden=items.length>0;
+    if(promptTarget){
+      const view=items.find(v=>v.tab.id===promptTarget.id&&v.route.key===promptTarget.key);
+      if(view)mountContinuePromptEditor($("continue-prompt-editor"),view.tab,view.route.key,view.binding);
+      else $("continue-prompt-dialog").close();
+    }
     if(!$("tab-list").contains(document.activeElement))$("tab-list").replaceChildren(...items.map(card));
   }catch{$("dashboard-message").textContent="Extension state unavailable.";}
 }

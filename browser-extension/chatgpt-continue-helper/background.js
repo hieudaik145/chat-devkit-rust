@@ -38,7 +38,8 @@ async function binding(tab,route) {
   const old=await get(B(tab.id)), next=C.bindingNext(old,route);
   if (old && !next) await storage.remove(B(tab.id));
   else if (next && (old.key!==next.key || old.path!==next.path)) await put(B(tab.id),next);
-  return next || {monitor:false,refresh:false,key:route.key,path:route.path};
+  return {...(next || {monitor:false,refresh:false,key:route.key,path:route.path}),
+    ...C.continuePromptSettings(next)};
 }
 async function selected(id,key,monitor=true) {
   const current=await validTab(id);
@@ -59,7 +60,12 @@ async function setSelection(tabId,patch,expectedKey=null) {
       }
     }
     const next={...previous,key:current.route.key,path:current.route.path};
-    for(const key of ["monitor","refresh"]) if(typeof patch[key]==="boolean") next[key]=patch[key];
+    for(const key of ["monitor","refresh","useCustomContinuePrompt"]) if(typeof patch[key]==="boolean") next[key]=patch[key];
+    if(Object.hasOwn(patch,"customContinuePrompt")) {
+      if(typeof patch.customContinuePrompt!=="string" || patch.customContinuePrompt.length>C.MAX_PROMPT_CHARS)
+        return {ok:false,reason:"invalid-continue-prompt"};
+      next.customContinuePrompt=patch.customContinuePrompt;
+    }
     if(!next.lastRefresh)next.lastRefresh=Date.now();
     await put(B(tabId),next);
     return {ok:true,binding:next};
@@ -201,23 +207,29 @@ async function finalizeMigration(owner,thread,target,route,observed) {
     !route.id || route.key===m.sourceKey || route.project!==m.project || !C.delivered(pending,observed))return false;
   const dest=await threadState(route.key);
   if(dest.pending || dest.migration || (dest.goal && dest.goal!==thread.goal))return false;
-  const sourceBinding=await get(B(m.sourceTabId));
-  const queue=[...thread.queue,...dest.queue].filter((item,index,array)=>array.findIndex(x=>x.id===item.id)===index);
-  if(queue.length>C.MAX_QUEUE)return false;
-  const targetThread={...dest,queue,goal:thread.goal || dest.goal,goalReviewed:false,
-    goalTrace:thread.goalTrace,consumed:[...new Set([...thread.consumed,...dest.consumed])].slice(-200),
-    count:thread.count,lastAction:"",recentMigrationAt:Date.now()};
-  const sourceThread={...thread,queue:[],goal:"",goalReviewed:false,pending:null,migration:null,lastAction:m.triggerFingerprint};
-  // Source queue and monitor state are cleared only together with the verified destination.
-  await storage.set({
-    [T(owner)]:sourceThread,[T(route.key)]:targetThread,
-    [B(m.sourceTabId)]:{key:m.sourceKey,path:m.sourcePath,monitor:false,refresh:false},
-    [B(target.id)]:{key:route.key,path:route.path,monitor:sourceBinding?.monitor===true,refresh:sourceBinding?.refresh===true,lastRefresh:Date.now()}
+  return serial("selection",async()=>{
+    // Transfer the latest per-tab selection atomically with the destination receipt.
+    const source=await validTab(m.sourceTabId),destination=await validTab(target.id);
+    if(!source || source.route.key!==m.sourceKey || !C.same(destination?.route,route))return false;
+    const sourceBinding=await binding(source.tab,source.route);
+    const custom=C.continuePromptSettings(sourceBinding);
+    const queue=[...thread.queue,...dest.queue].filter((item,index,array)=>array.findIndex(x=>x.id===item.id)===index);
+    if(queue.length>C.MAX_QUEUE)return false;
+    const targetThread={...dest,queue,goal:thread.goal || dest.goal,goalReviewed:false,
+      goalTrace:thread.goalTrace,consumed:[...new Set([...thread.consumed,...dest.consumed])].slice(-200),
+      count:thread.count,lastAction:"",recentMigrationAt:Date.now()};
+    const sourceThread={...thread,queue:[],goal:"",goalReviewed:false,pending:null,migration:null,lastAction:m.triggerFingerprint};
+    // Source queue and monitor state are cleared only together with the verified destination.
+    await storage.set({
+      [T(owner)]:sourceThread,[T(route.key)]:targetThread,
+      [B(m.sourceTabId)]:{key:m.sourceKey,path:m.sourcePath,monitor:false,refresh:false,...custom},
+      [B(target.id)]:{key:route.key,path:route.path,monitor:sourceBinding?.monitor===true,refresh:sourceBinding?.refresh===true,lastRefresh:Date.now(),...custom}
+    });
+    await live(m.sourceTabId,"OFF","Handoff delivered; original conversation preserved.");
+    await live(target.id,"WATCHING","Handoff confirmed. Queue, goal and tab settings transferred.");
+    void diagnostic("migration.completed",target.id);
+    return true;
   });
-  await live(m.sourceTabId,"OFF","Handoff delivered; original conversation preserved.");
-  await live(target.id,"WATCHING","Handoff confirmed. Queue and goal transferred.");
-  void diagnostic("migration.completed",target.id);
-  return true;
 }
 async function reconcile(owner,thread,tab,route,observed) {
   const p=thread.pending;
@@ -263,11 +275,14 @@ async function openTarget(owner,thread,cfg) {
 }
 async function startMigration(owner,thread,tab,route,observed,trigger,cfg) {
   if(!route.id || thread.migration || thread.pending || !observed.ok || observed.deliveryAmbiguous || observed.draft || observed.attachment ||
-      observed.generating || observed.blocked || (trigger==="native" && !observed.nativeLimit))return {ok:false,reason:"handoff-unsafe"};
-  if(trigger==="native" && Date.now()-(thread.recentMigrationAt || 0)<120000)return {ok:false,reason:"migration-loop-guard"};
+      observed.generating || observed.blocked || (trigger==="native" && !observed.nativeLimit) ||
+      (trigger==="unverified" && (!observed.unverifiedLimit || !C.safeComposer(observed))))return {ok:false,reason:"handoff-unsafe"};
+  if(trigger!=="manual" && Date.now()-(thread.recentMigrationAt || 0)<120000)return {ok:false,reason:"migration-loop-guard"};
   const recentProbe=await probe(tab,{recent:true});
   if(!recentProbe.ok || recentProbe.key!==route.key || recentProbe.draft || recentProbe.attachment ||
-      recentProbe.generating || recentProbe.blocked || recentProbe.deliveryAmbiguous || (trigger==="native"&&!recentProbe.nativeLimit))return {ok:false,reason:"source-changed"};
+      recentProbe.generating || recentProbe.blocked || recentProbe.deliveryAmbiguous || (trigger==="native"&&!recentProbe.nativeLimit) ||
+      (trigger==="unverified" && (!recentProbe.unverifiedLimit || !C.safeComposer(recentProbe) ||
+        recentProbe.fingerprint!==observed.fingerprint)))return {ok:false,reason:"source-changed"};
   const cache=await get(R(owner));
   const recent=C.mergeRecent(cache?.rows,recentProbe.recent?.rows);
   recent.truncated ||= Boolean(cache?.truncated || recentProbe.recent?.truncated);
@@ -276,9 +291,9 @@ async function startMigration(owner,thread,tab,route,observed,trigger,cfg) {
     project:route.project,landing:route.landing,targetTabId:null,trigger,triggerFingerprint:recentProbe.fingerprint,
     startedAt:Date.now(),phase:"ready",handoff:fallback};
   thread.migration=m;
-  // The native length error is a hard conversation boundary. Do not try to
-  // force a message through it. A manual handoff may request a fresh summary.
-  if(trigger==="manual" && C.safeComposer(recentProbe) && !recentProbe.nativeLimit) {
+  // A native length error uses the snapshot immediately. An assistant-only
+  // signal, like a manual request, must obtain a verified source summary.
+  if((trigger==="manual" || trigger==="unverified") && C.safeComposer(recentProbe) && !recentProbe.nativeLimit) {
     m.phase="source-request";
     await put(T(owner),thread);
     const result=await dispatch(tab,route,owner,thread,{kind:"source-handoff",text:C.handoffRequest(m.id)},recentProbe,()=>sourceStillAllowed(m));
@@ -366,13 +381,13 @@ async function migrationOwner(tabId) {
   return null;
 }
 async function maybeRefresh(tab,route,b,cfg,observed,manual=false) {
-  if(!C.safeComposer(observed) || observed.nativeLimit || !(await selected(tab.id,route.key,false)))return false;
+  if(!C.safeComposer(observed) || observed.nativeLimit || observed.unverifiedLimit || !(await selected(tab.id,route.key,false)))return false;
   if(!manual) {
     if(!cfg.autoRefresh || !b.refresh || Date.now()-(b.lastRefresh||0)<cfg.refreshMinutes*60000)return false;
     if(cfg.silent && (tab.active || !observed.loadError))return false;
   }
   const final=await probe(tab);
-  if(!C.safeComposer(final) || final.key!==route.key || final.nativeLimit || !(await selected(tab.id,route.key,false)))return false;
+  if(!C.safeComposer(final) || final.key!==route.key || final.nativeLimit || final.unverifiedLimit || !(await selected(tab.id,route.key,false)))return false;
   const fresh=await validTab(tab.id), freshCfg=await config();
   if(!fresh || fresh.route.key!==route.key || !freshCfg.enabled)return false;
   const freshBinding=await binding(fresh.tab,fresh.route);
@@ -424,7 +439,9 @@ async function processTab(tabId,manual="",expectedKey=null) {
     if(thread.migration)return {ok:false,reason:"handoff-active"};
     if(manual==="refresh")return {ok:await maybeRefresh(tab,route,b,cfg,observed,true),reason:"refresh-checked"};
     if(b.monitor && await selected(tabId,route.key)) {
-      const action=C.plan(thread,observed,cfg,manual);
+      const latest=await validTab(tabId);
+      if(!latest || !C.same(latest.route,route))return {ok:false,reason:"route-changed"};
+      const action=C.plan(thread,observed,cfg,manual,await binding(latest.tab,latest.route));
       if(action?.kind==="migration")return startMigration(route.key,thread,tab,route,observed,action.trigger,cfg);
       if(action) {
         const result=await dispatch(tab,route,route.key,thread,action,observed,()=>selected(tabId,route.key));
@@ -537,7 +554,7 @@ async function resolveHeld(id,expectedKey) {
 }
 async function statusView(id,includePacks=false) {
   const cfg=await config(),current=await validTab(id);
-  const base={ok:true,config:cfg,tab:null,route:null,binding:{monitor:false,refresh:false},queue:[],goal:"",goalReviewed:false,goalTrace:[],pending:false,migration:false,recent:0,live:{state:"OFF",detail:"Select a ChatGPT conversation."}};
+  const base={ok:true,config:cfg,tab:null,route:null,binding:{monitor:false,refresh:false,...C.continuePromptSettings()},queue:[],goal:"",goalReviewed:false,goalTrace:[],pending:false,migration:false,recent:0,live:{state:"OFF",detail:"Select a ChatGPT conversation."}};
   if(includePacks)base.packs=(await loadPacks()).map(p=>({id:p.id,title:p.title,count:p.items.length}));
   if(!current)return base;
   const {tab,route}=current,b=await binding(tab,route);

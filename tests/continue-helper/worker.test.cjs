@@ -201,3 +201,92 @@ test("bundled review pack has five generic prompts and duplicate additions are s
   assert.equal(f.thread(1).queue.length,5);
   assert.equal(f.thread(1).queue.every(x=>x.text.includes("CONTINUE_HELPER_STATUS:")),true);
 });
+
+test("custom continuation is tab-local, hot-updated, persisted and reset without replay",async()=>{
+  const f=fixture();await f.select(1);
+  f.add(2,"/c/"+targetId);await f.select(2);
+  const set=async(id,patch)=>f.ui("selection",id,{patch});
+  const a="  Ti\u1ebfp t\u1ee5c A\n\u4e0b\u4e00\u6b65  ",b="Continue B";
+  assert.equal((await set(1,{useCustomContinuePrompt:true,customContinuePrompt:a})).ok,true);
+  assert.equal((await set(2,{useCustomContinuePrompt:true,customContinuePrompt:b})).ok,true);
+  await f.tick(1);await f.tick(2);
+  assert.deepEqual(f.clicks.map(x=>x.text),[a.trim(),b]);
+  await set(1,{customContinuePrompt:"Changed A"});
+  await f.tick(1);assert.equal(f.clicks.length,2);
+  f.boot();await f.ready();
+  assert.equal((await f.ui("view",1)).binding.customContinuePrompt,"Changed A");
+  f.receipt(1);await f.tick(1);
+  f.update(1,{status:C.STATUS.CONTINUE,fingerprint:"next-a"});await f.tick(1);
+  assert.equal(f.clicks.at(-1).text,"Changed A");
+  f.receipt(1);await f.tick(1);
+  await set(1,{useCustomContinuePrompt:false});
+  assert.equal((await f.ui("view",1)).binding.customContinuePrompt,"Changed A");
+  f.update(1,{status:C.STATUS.CONTINUE,fingerprint:"disabled-a"});await f.tick(1);
+  assert.equal(f.clicks.at(-1).text,C.CONTINUATION);
+  f.receipt(1);await f.tick(1);
+  await set(1,{useCustomContinuePrompt:true,customContinuePrompt:" \n "});
+  f.update(1,{status:C.STATUS.CONTINUE,fingerprint:"blank-a"});await f.tick(1);
+  assert.equal(f.clicks.at(-1).text,C.CONTINUATION);
+  await set(1,{useCustomContinuePrompt:false,customContinuePrompt:""});
+  const reset=(await f.ui("view",1)).binding;
+  assert.equal(reset.useCustomContinuePrompt,false);assert.equal(reset.customContinuePrompt,"");
+  assert.equal((await f.ui("view",2)).binding.customContinuePrompt,b);
+  assert.equal((await set(1,{customContinuePrompt:"x".repeat(C.MAX_PROMPT_CHARS+1)})).ok,false);
+});
+test("custom prompt follows first landing binding but not a changed existing conversation",async()=>{
+  const f=fixture("/");await f.select(1);
+  await f.ui("selection",1,{patch:{useCustomContinuePrompt:true,customContinuePrompt:"Landing prompt"}});
+  f.navigate(1,home);
+  assert.equal((await f.ui("view",1)).binding.customContinuePrompt,"Landing prompt");
+  const oldKey=f.key(1);f.navigate(1,"/c/"+targetId);
+  assert.equal((await f.ui("selection",1,{routeKey:oldKey,patch:{customContinuePrompt:"Stale editor"}})).ok,false);
+  const next=(await f.ui("view",1)).binding;
+  assert.equal(next.monitor,false);assert.equal(next.useCustomContinuePrompt,false);assert.equal(next.customContinuePrompt,"");
+});
+test("assistant limit requests a verified summary once, transfers latest custom setting and continues in new chat",async()=>{
+  const f=fixture();await f.select(1);
+  await f.ui("selection",1,{patch:{refresh:true,useCustomContinuePrompt:true,customContinuePrompt:"Migration A"}});
+  f.update(1,{unverifiedLimit:true,status:"",fingerprint:"assistant-limit"});
+  await f.tick();assert.equal(f.clicks.length,1);assert.equal(f.creates.length,0);
+  assert.match(f.clicks[0].text,/CONTINUE_HELPER_HANDOFF_READY:/);
+  assert.equal(f.thread(1).migration.trigger,"unverified");assert.equal(f.thread(1).pending.kind,"source-handoff");
+  f.boot();await f.tick();assert.equal(f.clicks.length,1);
+  f.receipt(1,{unverifiedLimit:false});await f.tick();
+  assert.equal(f.thread(1).migration.phase,"source-wait");
+  await f.tick();assert.equal(f.creates.length,0);
+  f.update(1,{handoff:"Verified simulated handoff",fingerprint:"summary-ready",assistantCount:2});
+  await f.tick();assert.equal(f.creates.length,1);
+  await f.tick();assert.equal(f.creates.length,1);
+  await f.tick(2);assert.equal(f.clicks.length,2);assert.match(f.clicks[1].text,/^Verified simulated handoff/);
+  await f.ui("selection",1,{patch:{customContinuePrompt:"Migration B"}});
+  f.navigate(2,"/c/"+targetId);f.receipt(2);await f.tick(2);
+  const dest=(await f.ui("view",2)).binding,src=(await f.ui("view",1)).binding;
+  assert.equal(dest.monitor,true);assert.equal(dest.refresh,true);assert.equal(dest.useCustomContinuePrompt,true);
+  assert.equal(dest.customContinuePrompt,"Migration B");assert.equal(src.monitor,false);
+  f.update(2,{status:C.STATUS.CONTINUE,fingerprint:"target-ready"});await f.tick(2);
+  assert.equal(f.clicks.at(-1).text,"Migration B");assert.equal(f.clicks.length,3);
+  await f.tick(2);assert.equal(f.clicks.length,3);assert.equal(f.creates.length,1);
+});
+test("native fallback also transfers disabled saved prompt without sending to source",async()=>{
+  const f=fixture();await f.select(1);
+  await f.ui("selection",1,{patch:{useCustomContinuePrompt:false,customContinuePrompt:"Retained but disabled"}});
+  f.update(1,{nativeLimit:true,composer:false,status:"",recent:C.recentPairs([{role:"user",text:"task"},{role:"assistant",text:"progress"}])});
+  await f.tick();assert.equal(f.clicks.length,0);assert.equal(f.creates.length,1);
+  await f.tick(2);f.navigate(2,"/c/"+targetId);f.receipt(2);await f.tick(2);
+  const dest=(await f.ui("view",2)).binding;
+  assert.equal(dest.useCustomContinuePrompt,false);assert.equal(dest.customContinuePrompt,"Retained but disabled");
+  f.update(2,{status:C.STATUS.CONTINUE,fingerprint:"target-ready"});await f.tick(2);
+  assert.equal(f.clicks.at(-1).text,C.CONTINUATION);
+});
+test("unverified migration guards and ambiguous handoff preserve draft and never replay",async()=>{
+  for(const flag of ["draft","attachment","generating","blocked","deliveryAmbiguous"]){
+    const f=fixture();await f.select(1);
+    f.update(1,{unverifiedLimit:true,status:"",[flag]:true});
+    await f.tick();assert.equal(f.clicks.length,0);assert.equal(f.creates.length,0);
+  }
+  const f=fixture();await f.select(1);
+  f.update(1,{unverifiedLimit:true,status:"",fingerprint:"assistant-limit",recent:C.recentPairs([{role:"user",text:"task"},{role:"assistant",text:"notice"}])});
+  await f.tick();assert.equal(f.clicks.length,1);
+  f.update(1,{draft:false});await f.tick();await f.tick();
+  assert.equal(f.creates.length,0);assert.equal(f.clicks.length,1);assert.ok(f.thread(1).pending);
+});
